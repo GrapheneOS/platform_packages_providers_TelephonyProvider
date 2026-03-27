@@ -176,6 +176,11 @@ public class TelephonyProvider extends ContentProvider
         mBackupHandler = handler;
     }
 
+    @VisibleForTesting
+    Handler getBackupHandler() {
+        return mBackupHandler;
+    }
+
     private static final int DATABASE_VERSION = 78 << 16;
     private static final int URL_UNKNOWN = 0;
     private static final int URL_TELEPHONY = 1;
@@ -1376,10 +1381,18 @@ public class TelephonyProvider extends ContentProvider
                             + Telephony.SimInfo.COLUMN_WFC_IMS_ENABLED + " INTEGER DEFAULT -1;");
                     db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
                             + Telephony.SimInfo.COLUMN_WFC_IMS_MODE + " INTEGER DEFAULT -1;");
-                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
-                            + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_MODE + " INTEGER DEFAULT -1;");
-                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
-                            + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_ENABLED + " INTEGER DEFAULT -1;");
+                    db.execSQL(
+                            "ALTER TABLE "
+                                    + SIMINFO_TABLE
+                                    + " ADD COLUMN "
+                                    + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_MODE
+                                    + " INTEGER DEFAULT -1;");
+                    db.execSQL(
+                            "ALTER TABLE "
+                                    + SIMINFO_TABLE
+                                    + " ADD COLUMN "
+                                    + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_ENABLED
+                                    + " INTEGER DEFAULT -1;");
                 } catch (SQLiteException e) {
                     if (DBG) {
                         log("onUpgrade skipping " + CARRIERS_TABLE + " upgrade. " +
@@ -2850,8 +2863,12 @@ public class TelephonyProvider extends ContentProvider
                             }
                         } catch (SQLException e) {
                             if (VDBG)
-                                log("dbh.copyPreservedApnsToNewTable insertWithOnConflict exception " +
-                                        e + " for cv " + cv);
+                                log(
+                                        "dbh.copyPreservedApnsToNewTable insertWithOnConflict"
+                                            + " exception "
+                                                + e
+                                                + " for cv "
+                                                + cv);
                             // Insertion failed which could be due to a conflict. Check if that is
                             // the case and merge the entries
                             Cursor oldRow = selectConflictingRow(db,
@@ -5142,6 +5159,7 @@ public class TelephonyProvider extends ContentProvider
     }
 
     private synchronized Uri insertSynchronized(Uri url, ContentValues initialValues) {
+        if (DBG) log("insertSynchronized: url=" + url);
         Pair<Uri, Boolean> rowAndNotify = insertSingleRow(url, initialValues);
         if (rowAndNotify.second) {
             getContext().getContentResolver().notifyChange(CONTENT_URI, null,
