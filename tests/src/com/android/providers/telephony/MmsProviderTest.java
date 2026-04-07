@@ -273,4 +273,38 @@ public class MmsProviderTest extends TestCase {
             }
         }
     }
+
+    @Test
+    public void testDelete_withSelectionArgs_doesNotCheckSelectionArgsForForbiddenColumns() {
+        Uri testUri = Telephony.Mms.CONTENT_URI;
+        String selection = "thread_id=?";
+        // "restricted" is a forbidden column.
+        // If selectionArgs is checked, it would throw an exception.
+        String[] selectionArgs = new String[]{"restricted"};
+
+        try {
+            mMmsProviderTestable.delete(testUri, selection, selectionArgs);
+        } catch (IllegalArgumentException e) {
+            fail("delete should not throw IllegalArgumentException for selectionArgs: "
+                    + e.getMessage());
+        }
+    }
+
+    @Test
+    public void testUpdate_withSelectionArgs_doesNotCheckSelectionArgsForForbiddenColumns() {
+        Uri testUri = Telephony.Mms.CONTENT_URI;
+        ContentValues values = new ContentValues();
+        values.put(Telephony.Mms.READ, 1);
+        String selection = "thread_id=?";
+        // "restricted" is a forbidden column.
+        // If selectionArgs is checked, it would throw an exception.
+        String[] selectionArgs = new String[]{"restricted"};
+
+        try {
+            mMmsProviderTestable.update(testUri, values, selection, selectionArgs);
+        } catch (IllegalArgumentException e) {
+            fail("update should not throw IllegalArgumentException for selectionArgs: "
+                    + e.getMessage());
+        }
+    }
 }
