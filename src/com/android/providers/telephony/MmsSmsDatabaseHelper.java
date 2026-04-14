@@ -352,7 +352,7 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
     private static boolean sFakeLowStorageTest = false;     // for testing only
 
     static final String DATABASE_NAME = "mmssms.db";
-    static final int DATABASE_VERSION = 73;
+    static final int DATABASE_VERSION = 74;
     private static final int IDLE_CONNECTION_TIMEOUT_MS = 30000;
 
     private final Context mContext;
@@ -816,6 +816,7 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
     private void createIndices(SQLiteDatabase db) {
         createThreadIdIndex(db);
         createThreadIdDateIndex(db);
+        createPduThreadIdReadDateIndex(db, -1, -1, -1);
         createPartMidIndex(db);
         createAddrMsgIdIndex(db);
     }
@@ -2026,6 +2027,21 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
             } finally {
                 db.endTransaction();
             }
+            // fall through
+        case 73:
+            if (currentVersion <= 73) {
+                return;
+            }
+            db.beginTransaction();
+            try {
+                upgradeDatabaseToVersion74(db, oldVersion, currentVersion);
+                db.setTransactionSuccessful();
+            } catch (Throwable ex) {
+                Log.e(TAG, ex.getMessage(), ex);
+                break; // force to destroy all old data;
+            } finally {
+                db.endTransaction();
+            }
             return;
         }
 
@@ -2430,6 +2446,21 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
             Log.e(TAG, "[upgradeDatabaseToVersion73] Exception adding column tr_id; "
                     + e);
             logException(e, oldVersion, currentVersion, 73);
+        }
+    }
+
+    private void upgradeDatabaseToVersion74(SQLiteDatabase db, int oldVersion, int currentVersion) {
+        createPduThreadIdReadDateIndex(db, oldVersion, currentVersion, 74);
+    }
+
+    private void createPduThreadIdReadDateIndex(
+            SQLiteDatabase db, int oldVersion, int currentVersion, int upgradeVersion) {
+        try {
+            db.execSQL("CREATE INDEX IF NOT EXISTS pduThreadIdReadDateIndex ON pdu"
+                    + " (thread_id, read, date);");
+        } catch (Exception ex) {
+            Log.e(TAG, "[createPduThreadIdReadDateIndex] Exception creating index on pdu; " + ex);
+            logException(ex, oldVersion, currentVersion, upgradeVersion);
         }
     }
 
