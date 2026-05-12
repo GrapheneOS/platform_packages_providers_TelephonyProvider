@@ -25,6 +25,11 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.telephony.flags.Flags;
 import com.android.internal.telephony.util.WorkerThread;
 
+import org.junit.Assert;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 /**
  * A subclass of TelephonyProvider used for testing on an in-memory database
  */
@@ -60,6 +65,33 @@ public class TelephonyProviderTestable extends TelephonyProvider {
     // close mDbHelper database object
     protected void closeDatabase() {
         mDbHelper.close();
+    }
+
+    /**
+     * Wait for any pending tasks on the backup handler to complete.
+     */
+    public void waitForBackup() {
+        if (!Flags.writeSimAsync()) {
+            return;
+        }
+
+        android.os.Handler handler = getBackupHandler();
+        if (handler == null) {
+            return;
+        }
+
+        final CountDownLatch latch = new CountDownLatch(1);
+        if (!handler.post(latch::countDown)) {
+            Assert.fail("Failed to post countdown task to backup handler");
+        }
+
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                Assert.fail("Timeout waiting for backup tasks to complete");
+            }
+        } catch (InterruptedException e) {
+            Assert.fail("Interrupted while waiting for backup: " + e.getMessage());
+        }
     }
 
     @Override
