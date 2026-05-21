@@ -169,7 +169,8 @@ public class TelephonyProvider extends ContentProvider
     private static final boolean DBG = true;
     private static final boolean VDBG = false; // STOPSHIP if true
 
-    private Handler mBackupHandler;
+    private volatile Handler mBackupHandler;
+    private final Object mBackupHandlerLock = new Object();
 
     @VisibleForTesting
     protected void setBackupHandler(Handler handler) {
@@ -178,6 +179,18 @@ public class TelephonyProvider extends ContentProvider
 
     @VisibleForTesting
     Handler getBackupHandler() {
+        if (Flags.writeSimAsync()) {
+            if (mBackupHandler == null) {
+                synchronized (mBackupHandlerLock) {
+                    if (mBackupHandler == null) {
+                        // Lazily initialize the handler to ensure background tasks can be posted
+                        // even if onCreate was not called (e.g. in some test scenarios).
+                        mBackupHandler = WorkerThread.getHandler();
+                        log("getBackupHandler: Initialized mBackupHandler");
+                    }
+                }
+            }
+        }
         return mBackupHandler;
     }
 
@@ -3584,10 +3597,6 @@ public class TelephonyProvider extends ContentProvider
     public boolean onCreate() {
         mOpenHelper = new DatabaseHelper(getContext());
         mDefaultSubId = SubscriptionManager.getDefaultSubscriptionId();
-        if (Flags.writeSimAsync()) {
-            // Initialize the handler used for background backup tasks.
-            mBackupHandler = WorkerThread.getHandler();
-        }
         boolean isNewBuild = false;
         String newBuildId = SystemProperties.get("ro.build.id", null);
         SharedPreferences sp = getContext().getSharedPreferences(BUILD_ID_FILE,
@@ -3962,9 +3971,14 @@ public class TelephonyProvider extends ContentProvider
      */
     @VisibleForTesting
     void writeSimSettingsToInternalStorageAsync(byte[] data) {
-        mBackupHandler.post(() -> {
-            writeSimSettingsToInternalStorage(data);
-        });
+        Handler handler = getBackupHandler();
+        if (handler != null) {
+            if (!handler.post(() -> {
+                writeSimSettingsToInternalStorage(data);
+            })) {
+                loge("writeSimSettingsToInternalStorageAsync: Failed to post task");
+            }
+        }
     }
 
     @VisibleForTesting
