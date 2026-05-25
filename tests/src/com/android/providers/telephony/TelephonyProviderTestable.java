@@ -17,6 +17,8 @@ package com.android.providers.telephony;
 
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.test.InstrumentationRegistry;
@@ -77,9 +79,11 @@ public class TelephonyProviderTestable extends TelephonyProvider {
 
         android.os.Handler handler = getBackupHandler();
         if (handler == null) {
+            Log.d(TAG, "waitForBackup: handler is null, skipping");
             return;
         }
 
+        Log.d(TAG, "waitForBackup: Waiting for background tasks to complete...");
         final CountDownLatch latch = new CountDownLatch(1);
         if (!handler.post(latch::countDown)) {
             Assert.fail("Failed to post countdown task to backup handler");
@@ -89,9 +93,30 @@ public class TelephonyProviderTestable extends TelephonyProvider {
             if (!latch.await(5, TimeUnit.SECONDS)) {
                 Assert.fail("Timeout waiting for backup tasks to complete");
             }
+            Log.d(TAG, "waitForBackup: Background tasks completed");
         } catch (InterruptedException e) {
             Assert.fail("Interrupted while waiting for backup: " + e.getMessage());
         }
+    }
+
+    @Override
+    synchronized Handler getBackupHandler() {
+        Handler handler = super.getBackupHandler();
+        if (Flags.writeSimAsync() && handler != null) {
+            Looper looper = handler.getLooper();
+            // If looper or its thread is null, it is likely a mock or an uninitialized handler.
+            // In these cases, we skip healing to avoid NullPointerException and to protect
+            // mocks from being overwritten.
+            if (looper != null && looper.getThread() != null && !looper.getThread().isAlive()) {
+                Log.d(TAG, "Backup thread is dead. Resetting WorkerThread for global recovery.");
+                // Resetting the global WorkerThread ensures that its internal cache is cleared
+                // and subsequent getHandler() calls return a live thread.
+                WorkerThread.reset();
+                handler = WorkerThread.getHandler();
+                setBackupHandler(handler);
+            }
+        }
+        return handler;
     }
 
     @Override
