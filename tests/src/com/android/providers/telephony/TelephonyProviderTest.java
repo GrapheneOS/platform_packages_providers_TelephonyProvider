@@ -47,6 +47,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.Process;
 import android.platform.test.annotations.RequiresFlagsEnabled;
@@ -112,6 +114,7 @@ public class TelephonyProviderTest {
     private TelephonyProviderTestable mTelephonyProviderTestable;
     @Mock
     private Resources mockContextResources;
+    private HandlerThread mTestBackupThread;
 
     private int notifyChangeCount;
     private int notifyChangeRestoreCount;
@@ -450,6 +453,16 @@ public class TelephonyProviderTest {
         mContext = spy(new MockContextWithProvider(mTelephonyProviderTestable, isActiveSubId));
         mTelephonyProviderTestable.attachInfoForTesting(mContext, null);
         mTelephonyProviderTestable.onCreate();
+
+        if (Flags.writeSimAsync()) {
+            if (mTestBackupThread != null) {
+                mTestBackupThread.quitSafely();
+            }
+            mTestBackupThread = new HandlerThread("TestBackupThread");
+            mTestBackupThread.start();
+            mTelephonyProviderTestable.setBackupHandler(new Handler(mTestBackupThread.getLooper()));
+        }
+
         mContentResolver = mContext.getContentResolver();
     }
 
@@ -469,6 +482,11 @@ public class TelephonyProviderTest {
         // Remove the internal file directory created by SIM-specific settings restore
         if (mContext != null) {
             deleteDirectory(mContext.getFilesDir());
+        }
+
+        if (mTestBackupThread != null) {
+            mTestBackupThread.quitSafely();
+            mTestBackupThread = null;
         }
     }
 
