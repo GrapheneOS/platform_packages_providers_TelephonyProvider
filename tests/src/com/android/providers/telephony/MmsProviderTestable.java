@@ -20,6 +20,8 @@ import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_DRM_TA
 import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_PART_TABLE_STR;
 import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_PDU_TABLE_STR;
 import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_RATE_TABLE_STR;
+import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_VIEW_PDU_ALL_STR;
+import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_VIEW_PDU_RESTRICTED_STR;
 
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
@@ -66,6 +68,8 @@ public class MmsProviderTestable extends MmsProvider {
             db.execSQL(CREATE_PART_TABLE_STR);
             db.execSQL(CREATE_RATE_TABLE_STR);
             db.execSQL(CREATE_DRM_TABLE_STR);
+            db.execSQL(CREATE_VIEW_PDU_ALL_STR);
+            db.execSQL(CREATE_VIEW_PDU_RESTRICTED_STR);
         }
 
         @Override

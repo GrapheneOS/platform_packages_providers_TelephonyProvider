@@ -20,12 +20,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.anyInt;
 import static org.mockito.Mockito.anyString;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
-import static org.mockito.Mockito.spy;
-
-import androidx.test.core.app.ApplicationProvider;
 
 import android.app.AppOpsManager;
 import android.content.ContentValues;
@@ -36,21 +32,25 @@ import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.UserHandle;
+import android.os.UserManager;
 import android.provider.Telephony;
+import android.telephony.SubscriptionInfo;
+import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import android.test.mock.MockContentResolver;
-import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 import android.util.Log;
-import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import org.mockito.Mock;
+
+import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 
 import junit.framework.TestCase;
 
 import org.junit.Test;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MmsProviderTest extends TestCase {
     private static final String TAG = "MmsProviderTest";
@@ -91,8 +91,38 @@ public class MmsProviderTest extends TestCase {
                 .thenReturn(PackageManager.PERMISSION_GRANTED);
         when(context.getUserId()).thenReturn(0);
         when(context.getPackageManager()).thenReturn(packageManager);
+        when(context.getPackageName()).thenReturn("com.android.providers.telephony");
+        try {
+            when(context.createPackageContextAsUser(anyString(), anyInt(), any(UserHandle.class)))
+                    .thenReturn(context);
+        } catch (PackageManager.NameNotFoundException e) {
+            // compiler requires handling NameNotFoundException
+        }
         when(context.getResources()).thenReturn(resources);
         when(resources.getString(anyInt())).thenReturn("");
+
+        SubscriptionManager subscriptionManager = mock(SubscriptionManager.class);
+        UserManager userManager = mock(UserManager.class);
+        when(context.getSystemServiceName(eq(SubscriptionManager.class)))
+                .thenReturn(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+        when(context.getSystemService(eq(Context.TELEPHONY_SUBSCRIPTION_SERVICE)))
+                .thenReturn(subscriptionManager);
+        when(context.getSystemServiceName(eq(android.os.UserManager.class)))
+                .thenReturn(Context.USER_SERVICE);
+        when(context.getSystemService(eq(Context.USER_SERVICE)))
+                .thenReturn(userManager);
+
+        List<SubscriptionInfo> subInfoList = new ArrayList<>();
+        SubscriptionInfo subInfo = mock(SubscriptionInfo.class);
+        when(subInfo.getSubscriptionId()).thenReturn(1);
+        subInfoList.add(subInfo);
+
+        when(subscriptionManager.getSubscriptionInfoListAssociatedWithUser(any(UserHandle.class)))
+                .thenReturn(subInfoList);
+        when(subscriptionManager.isSubscriptionAssociatedWithUser(anyInt(), any(UserHandle.class)))
+                .thenReturn(true);
+        when(userManager.isManagedProfile(anyInt())).thenReturn(false);
+
         ReadRestrictionStatsLogger.setInstance(mock(ReadRestrictionStatsLogger.class));
 
         /**
@@ -306,5 +336,42 @@ public class MmsProviderTest extends TestCase {
             fail("update should not throw IllegalArgumentException for selectionArgs: "
                     + e.getMessage());
         }
+    }
+
+    @Test
+    public void testInsertMms_withAddressAndThreadId_removesAddressColumn() {
+        final ContentValues values = getTestContentValues();
+        values.put(Telephony.Mms.THREAD_ID, 1);
+        values.put(Telephony.CanonicalAddressesColumns.ADDRESS, "12345");
+
+        Uri expected = Uri.parse("content://mms/1");
+        Uri actual = mContentResolver.insert(Telephony.Mms.CONTENT_URI, values);
+
+        assertEquals(expected, actual);
+    }
+
+    @Test
+    public void testUpdateMms_withAddress_removesAddressColumn() {
+        final ContentValues values = getTestContentValues();
+        Uri uri = mContentResolver.insert(Telephony.Mms.CONTENT_URI, values);
+        assertNotNull(uri);
+
+        final ContentValues updateValues = new ContentValues();
+        updateValues.put(Telephony.Mms.SUBJECT, "new subject");
+        updateValues.put(Telephony.CanonicalAddressesColumns.ADDRESS, "12345");
+
+        int count = mContentResolver.update(uri, updateValues, null, null);
+        assertEquals(1, count);
+    }
+
+    @Test
+    public void testInsertMms_withoutSubId_defaultsToInvalidSubIdWithoutCrash() {
+        final ContentValues values = getTestContentValues();
+        values.remove(Telephony.Mms.SUBSCRIPTION_ID);
+
+        Uri expected = Uri.parse("content://mms/1");
+        Uri actual = mContentResolver.insert(Telephony.Mms.CONTENT_URI, values);
+
+        assertEquals(expected, actual);
     }
 }

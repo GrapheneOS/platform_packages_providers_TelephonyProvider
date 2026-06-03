@@ -744,9 +744,12 @@ public class MmsProvider extends ContentProvider {
         if (values.containsKey(Telephony.Sms.SUBSCRIPTION_ID)) {
             subId = values.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID);
         } else {
-            // TODO (b/256992531): Currently, one sim card is set as default sms subId in work
-            //  profile. Default sms subId should be updated based on user pref.
-            subId = SmsManager.getDefaultSmsSubscriptionId();
+            long token = Binder.clearCallingIdentity();
+            try {
+                subId = SmsManager.getDefaultSmsSubscriptionId();
+            } finally {
+                Binder.restoreCallingIdentity(token);
+            }
             if (SubscriptionManager.isValidSubscriptionId(subId)) {
                 values.put(Telephony.Sms.SUBSCRIPTION_ID, subId);
             }
@@ -797,8 +800,15 @@ public class MmsProvider extends ContentProvider {
             String address = values.getAsString(CanonicalAddressesColumns.ADDRESS);
 
             if (((threadId == null) || (threadId == 0)) && (!TextUtils.isEmpty(address))) {
-                finalValues.put(Mms.THREAD_ID, Threads.getOrCreateThreadId(getContext(), address));
+                long token = Binder.clearCallingIdentity();
+                try {
+                    finalValues.put(Mms.THREAD_ID,
+                            Threads.getOrCreateThreadId(getContext(), address));
+                } finally {
+                    Binder.restoreCallingIdentity(token);
+                }
             }
+            finalValues.remove(CanonicalAddressesColumns.ADDRESS);
 
             if (ProviderUtil.shouldSetCreator(finalValues, callerUid)) {
                 // Only SYSTEM or PHONE can set CREATOR
@@ -1409,6 +1419,7 @@ public class MmsProvider extends ContentProvider {
                 values.remove(Mms.CREATOR);
             }
             finalValues = new ContentValues(values);
+            finalValues.remove(CanonicalAddressesColumns.ADDRESS);
             if (Flags.secureAccessToRestrictedRcsMessages()) {
                 final boolean canWriteRestrictedMessages = ProviderUtil.canWriteRestrictedMessages(
                         getContext(), callerPkg, callerUid);
