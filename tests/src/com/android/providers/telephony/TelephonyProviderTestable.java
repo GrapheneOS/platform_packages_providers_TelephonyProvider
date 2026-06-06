@@ -17,11 +17,19 @@ package com.android.providers.telephony;
 
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.os.Handler;
 import android.util.Log;
 
 import androidx.test.InstrumentationRegistry;
 
 import com.android.internal.annotations.VisibleForTesting;
+import com.android.internal.telephony.flags.Flags;
+import com.android.internal.telephony.util.WorkerThread;
+
+import org.junit.Assert;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A subclass of TelephonyProvider used for testing on an in-memory database
@@ -49,12 +57,50 @@ public class TelephonyProviderTestable extends TelephonyProvider {
         Log.d(TAG, "onCreate called: mDbHelper = new InMemoryTelephonyProviderDbHelper()");
         mDbHelper = new InMemoryTelephonyProviderDbHelper();
         s_apnSourceServiceExists = false;
+        if (Flags.writeSimAsync()) {
+            setBackupHandler(WorkerThread.getHandler());
+        }
         return true;
     }
 
     // close mDbHelper database object
     protected void closeDatabase() {
         mDbHelper.close();
+    }
+
+    /**
+     * Wait for any pending tasks on the backup handler to complete.
+     */
+    public void waitForBackup() {
+        if (!Flags.writeSimAsync()) {
+            return;
+        }
+
+        android.os.Handler handler = getBackupHandler();
+        if (handler == null) {
+            Log.d(TAG, "waitForBackup: handler is null, skipping");
+            return;
+        }
+
+        if (handler.getLooper() == null) {
+            Log.d(TAG, "waitForBackup: handler looper is null (likely a mock), skipping");
+            return;
+        }
+
+        Log.d(TAG, "waitForBackup: Waiting for background tasks to complete...");
+        final CountDownLatch latch = new CountDownLatch(1);
+        if (!handler.post(latch::countDown)) {
+            Assert.fail("Failed to post countdown task to backup handler");
+        }
+
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                Assert.fail("Timeout waiting for backup tasks to complete");
+            }
+            Log.d(TAG, "waitForBackup: Background tasks completed");
+        } catch (InterruptedException e) {
+            Assert.fail("Interrupted while waiting for backup: " + e.getMessage());
+        }
     }
 
     @Override

@@ -25,11 +25,13 @@ import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.MatrixCursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteDatabaseLockedException;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.database.sqlite.SQLiteQueryBuilder;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.BaseColumns;
 import android.provider.Telephony;
@@ -37,6 +39,8 @@ import android.provider.Telephony.CanonicalAddressesColumns;
 import android.provider.Telephony.Mms;
 import android.provider.Telephony.MmsSms;
 import android.provider.Telephony.MmsSms.PendingMessages;
+import android.provider.Telephony.ReadRestriction;
+import android.provider.Telephony.ReadRestriction.ReadRestrictionValues;
 import android.provider.Telephony.Sms;
 import android.provider.Telephony.Sms.Conversations;
 import android.provider.Telephony.Threads;
@@ -46,7 +50,9 @@ import android.telephony.SubscriptionManager;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.android.internal.telephony.SmsApplication;
 import com.android.internal.telephony.TelephonyStatsLog;
+import com.android.internal.telephony.flags.Flags;
 import com.android.internal.telephony.util.TelephonyUtils;
 
 import com.google.android.mms.pdu.PduHeaders;
@@ -58,6 +64,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * This class provides the ability to query the MMS and SMS databases
@@ -135,7 +142,7 @@ public class MmsSmsProvider extends ContentProvider {
     // SMS ("sms") message tables.
     private static final String[] MMS_SMS_COLUMNS =
             { BaseColumns._ID, Mms.DATE, Mms.DATE_SENT, Mms.READ, Mms.THREAD_ID, Mms.LOCKED,
-                    Mms.SUBSCRIPTION_ID };
+                    Mms.SUBSCRIPTION_ID, Mms.TRANSACTION_ID };
 
     // These are the columns that appear only in the MMS message
     // table.
@@ -146,7 +153,7 @@ public class MmsSmsProvider extends ContentProvider {
         Mms.READ_STATUS, Mms.RESPONSE_STATUS, Mms.RESPONSE_TEXT,
         Mms.RETRIEVE_STATUS, Mms.RETRIEVE_TEXT_CHARSET, Mms.REPORT_ALLOWED,
         Mms.READ_REPORT, Mms.STATUS, Mms.SUBJECT, Mms.SUBJECT_CHARSET,
-        Mms.TRANSACTION_ID, Mms.MMS_VERSION, Mms.TEXT_ONLY };
+        Mms.MMS_VERSION, Mms.TEXT_ONLY };
 
     // These are the columns that appear only in the SMS message
     // table.
@@ -191,7 +198,7 @@ public class MmsSmsProvider extends ContentProvider {
 
     private static final String[] SEARCH_STRING = new String[1];
     private static final String SEARCH_QUERY = "SELECT snippet(words, '', ' ', '', 1, 1) as " +
-            "snippet FROM words WHERE index_text MATCH ? ORDER BY snippet LIMIT 50;";
+            "snippet FROM words WHERE index_text MATCH ?";
 
     private static final String SMS_CONVERSATION_CONSTRAINT = "(" +
             Sms.TYPE + " != " + Sms.MESSAGE_TYPE_DRAFT + ")";
@@ -202,7 +209,18 @@ public class MmsSmsProvider extends ContentProvider {
             Mms.MESSAGE_TYPE + " = " + PduHeaders.MESSAGE_TYPE_RETRIEVE_CONF + " OR " +
             Mms.MESSAGE_TYPE + " = " + PduHeaders.MESSAGE_TYPE_NOTIFICATION_IND + "))";
 
-    private static String getTextSearchQuery(String smsTable, String pduTable) {
+    private static String getTextSearchQuery(String smsTable, String pduTable,
+            boolean canReadRestrictedMessages, String otpFilter, String selectionBySubIds) {
+
+        // Append read restriction clause to the query if the caller can't read restricted messages.
+        String smsQueryReadRestrictionClause =
+                Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages
+                        ? (" AND " + getRestrictedTextSearchQueryWhereClause(smsTable)) : "";
+
+        String smsOtpClause = !TextUtils.isEmpty(otpFilter) ? " AND " + otpFilter + " " : "";
+        String smsSubIdClause = !TextUtils.isEmpty(selectionBySubIds)
+                ? " AND " + smsTable + "." + selectionBySubIds.replace("'", "") + " " : "";
+
         // Search on the words table but return the rows from the corresponding sms table
         final String smsQuery = "SELECT "
                 + smsTable + "._id AS _id,"
@@ -216,8 +234,17 @@ public class MmsSmsProvider extends ContentProvider {
                 + "FROM " + smsTable + ",words "
                 + "WHERE (index_text MATCH ? "
                 + "AND " + smsTable + "._id=words.source_id "
+                + smsQueryReadRestrictionClause
+                + smsOtpClause
+                + smsSubIdClause
                 + "AND words.table_to_use=1)";
 
+        // Append read restriction clause to the query if the caller can't read restricted messages.
+        String mmsQueryReadRestrictionClause =
+                Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages
+                        ? (" AND " + getRestrictedTextSearchQueryWhereClause(pduTable)) : "";
+        String mmsSubIdClause = !TextUtils.isEmpty(selectionBySubIds)
+                ? " AND " + pduTable + "." + selectionBySubIds.replace("'", "") + " " : "";
         // Search on the words table but return the rows from the corresponding parts table
         final String mmsQuery = "SELECT "
                 + pduTable + "._id,"
@@ -235,6 +262,8 @@ public class MmsSmsProvider extends ContentProvider {
                 + "AND (part.ct='text/plain') "
                 + "AND (index_text MATCH ?) "
                 + "AND (part._id = words.source_id) "
+                + mmsQueryReadRestrictionClause
+                + mmsSubIdClause
                 + "AND (words.table_to_use=2))";
 
         // This code queries the sms and mms tables and returns a unified result set
@@ -245,6 +274,47 @@ public class MmsSmsProvider extends ContentProvider {
         return smsQuery + " UNION " + mmsQuery + " "
                 + "GROUP BY thread_id "
                 + "ORDER BY thread_id ASC, date DESC";
+    }
+
+    /**
+     *  Returns the WHERE clause with {@link ReadRestriction.RESTRICTED} column set to 0 to filter
+     *  out restricted messages.
+     *
+     * @param table The name of the table to read the {@link ReadRestriction.RESTRICTED}
+     *        column from.
+     */
+    private static String getRestrictedTextSearchQueryWhereClause(String table) {
+        return " (" + table + "." + ReadRestriction.RESTRICTED + " = 0) ";
+    }
+
+    private String getOtpRedactedThreadsTable(String otpFilter) {
+        long startOfCurrentMinuteInMs = (System.currentTimeMillis() / TimeUnit.MINUTES.toMillis(1))
+                * TimeUnit.MINUTES.toMillis(1);
+        long otpCutoff = startOfCurrentMinuteInMs - ProviderUtil.OTP_HIDING_TIME_MS;
+        String needsFilteringColumn = "(date > " + otpCutoff + " AND EXISTS (SELECT 1 FROM sms"
+                + " WHERE thread_id = threads._id AND body = threads.snippet"
+                + " AND NOT " + otpFilter + ")) AS needs_filtering";
+
+        String[] columns = {
+                Threads._ID,
+                Threads.DATE,
+                Threads.MESSAGE_COUNT,
+                Threads.RECIPIENT_IDS,
+                "CASE WHEN needs_filtering THEN '' ELSE " + Threads.SNIPPET + " END AS "
+                        + Threads.SNIPPET,
+                "CASE WHEN needs_filtering THEN 0 ELSE " + Threads.SNIPPET_CHARSET + " END AS "
+                        + Threads.SNIPPET_CHARSET,
+                Threads.READ,
+                Threads.ARCHIVED,
+                Threads.TYPE,
+                Threads.ERROR,
+                Threads.HAS_ATTACHMENT,
+                Threads.SUBSCRIPTION_ID,
+                Threads.READ_RESTRICTION
+        };
+
+        return "(SELECT " + String.join(", ", columns) + " FROM (SELECT *, " + needsFilteringColumn
+                + " FROM " + TABLE_THREADS + ")) AS " + TABLE_THREADS;
     }
 
     private static final String AUTHORITY = "mms-sms";
@@ -337,6 +407,42 @@ public class MmsSmsProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection,
             String selection, String[] selectionArgs, String sortOrder) {
+        long startTime = SystemClock.elapsedRealtime();
+        Cursor cursor = null;
+
+        int targetUri = ProviderMetricsLogger.TARGET_URI_CONVERSATIONS;
+        int match = URI_MATCHER.match(uri);
+        if (match == URI_THREAD_ID) {
+            targetUri = ProviderMetricsLogger.TARGET_URI_THREAD_ID_RESOLUTION;
+        }
+
+        try {
+            cursor = queryInternal(uri, projection, selection, selectionArgs, sortOrder);
+
+            if (cursor != null) {
+                cursor.getCount(); // Force evaluation
+                ProviderMetricsLogger.logOperationLatency(
+                        getContext(),
+                        ProviderMetricsLogger.OPERATION_QUERY,
+                        targetUri,
+                        startTime,
+                        cursor.getCount());
+            }
+        } catch (SQLiteDatabaseLockedException e) { // Lock
+            ProviderMetricsLogger.logDbLockContention(getContext(),
+                    ProviderMetricsLogger.OPERATION_QUERY, targetUri);
+            throw e;
+        } catch (Exception e) {
+            Log.e("ProviderMetrics", "Database operation failed", e);
+            ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
+            throw e;
+        }
+        return cursor;
+    }
+
+    /** Internal implementation of the database operation. */
+    public Cursor queryInternal(Uri uri, String[] projection,
+            String selection, String[] selectionArgs, String sortOrder) {
         final int callerUid = Binder.getCallingUid();
         final UserHandle callerUserHandle = Binder.getCallingUserHandle();
         String callingPackage = getCallingPackage();
@@ -349,6 +455,12 @@ public class MmsSmsProvider extends ContentProvider {
                 getContext(), getCallingPackage(), callerUid);
         final String pduTable = MmsProvider.getPduTable(accessRestricted);
         final String smsTable = SmsProvider.getSmsTable(accessRestricted);
+        final boolean canReadRestrictedMessages = ProviderUtil.canReadRestrictedMessages(
+                getContext(), callingPackage, callerUid);
+
+        String otpFilter = getOtpFilter(callerUid, callingPackage, callerUserHandle);
+
+        Log.v(LOG_TAG, "#query: canReadRestrictedMessages=" + canReadRestrictedMessages);
 
         // If access is restricted, we don't allow subqueries in the query.
         if (accessRestricted) {
@@ -371,7 +483,7 @@ public class MmsSmsProvider extends ContentProvider {
         final long token = Binder.clearCallingIdentity();
         try {
             // Filter MMS/SMS based on subId
-            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle);
+            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle, null);
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -394,7 +506,7 @@ public class MmsSmsProvider extends ContentProvider {
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                 cursor = getCompleteConversations(projection, selection, sortOrder, smsTable,
-                        pduTable);
+                        pduTable, canReadRestrictedMessages, otpFilter);
                 break;
             case URI_CONVERSATIONS:
                 String simple = uri.getQueryParameter("simple");
@@ -411,8 +523,16 @@ public class MmsSmsProvider extends ContentProvider {
                             break;
                         }
                     }
+                    if (selectionBySubIds == null) {
+                        // No subscriptions associated with user, return empty cursor.
+                        Log.d(LOG_TAG, "URI_CONVERSATIONS - subId not associated with user.");
+                        return emptyCursor;
+                    }
+                    selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
+
                     cursor = getSimpleConversations(
-                            projection, selection, selectionArgs, sortOrder);
+                            projection, selection, selectionArgs,
+                            canReadRestrictedMessages, otpFilter);
                 } else {
                     if (selectionBySubIds == null) {
                         // No subscriptions associated with user, return empty cursor.
@@ -421,7 +541,8 @@ public class MmsSmsProvider extends ContentProvider {
                     selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                     cursor = getConversations(
-                            projection, selection, sortOrder, smsTable, pduTable);
+                            projection, selection, sortOrder, smsTable, pduTable,
+                            canReadRestrictedMessages, otpFilter);
                 }
                 break;
             case URI_CONVERSATIONS_MESSAGES:
@@ -432,17 +553,31 @@ public class MmsSmsProvider extends ContentProvider {
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                 cursor = getConversationMessages(uri.getPathSegments().get(1), projection,
-                        selection, sortOrder, smsTable, pduTable);
+                        selection, sortOrder, smsTable, pduTable, canReadRestrictedMessages,
+                        otpFilter);
                 break;
             case URI_CONVERSATIONS_RECIPIENTS:
+                if (selectionBySubIds == null) {
+                    Log.d(LOG_TAG,
+                            "URI_CONVERSATIONS_RECIPIENTS - subId not associated with user.");
+                    return emptyCursor;
+                }
+                selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
+
                 cursor = getConversationById(
                         uri.getPathSegments().get(1), projection, selection,
-                        selectionArgs, sortOrder);
+                        selectionArgs, sortOrder, canReadRestrictedMessages, otpFilter);
                 break;
             case URI_CONVERSATIONS_SUBJECT:
+                if (selectionBySubIds == null) {
+                    Log.d(LOG_TAG, "URI_CONVERSATIONS_SUBJECT - subId not associated with user.");
+                    return emptyCursor;
+                }
+                selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
+
                 cursor = getConversationById(
                         uri.getPathSegments().get(1), projection, selection,
-                        selectionArgs, sortOrder);
+                        selectionArgs, sortOrder, canReadRestrictedMessages, otpFilter);
                 break;
             case URI_MESSAGES_BY_PHONE:
                 if (selectionBySubIds == null) {
@@ -453,12 +588,12 @@ public class MmsSmsProvider extends ContentProvider {
 
                 cursor = getMessagesByPhoneNumber(
                         uri.getPathSegments().get(2), projection, selection, sortOrder, smsTable,
-                        pduTable);
+                        pduTable, canReadRestrictedMessages, otpFilter);
                 break;
             case URI_THREAD_ID:
                 List<String> recipients = uri.getQueryParameters("recipient");
 
-                cursor = getThreadId(recipients);
+                cursor = getThreadId(recipients, canReadRestrictedMessages);
                 break;
             case URI_CANONICAL_ADDRESS: {
                 if (selectionBySubIds == null) {
@@ -466,10 +601,16 @@ public class MmsSmsProvider extends ContentProvider {
                     return emptyCursor;
                 }
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
+                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                    selection = DatabaseUtils.concatenateWhere(selection,
+                    CanonicalAddressesColumns.READ_RESTRICTION + " & "+
+                    ReadRestrictionValues.READ_RESTRICTION_RESTRICTED + " = 0");
+                }
 
                 String extraSelection = "_id=" + uri.getPathSegments().get(1);
                 String finalSelection = TextUtils.isEmpty(selection)
                         ? extraSelection : extraSelection + " AND " + selection;
+
                 cursor = db.query(TABLE_CANONICAL_ADDRESSES,
                         CANONICAL_ADDRESSES_COLUMNS_1,
                         finalSelection,
@@ -484,6 +625,11 @@ public class MmsSmsProvider extends ContentProvider {
                     return emptyCursor;
                 }
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
+                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                    selection = DatabaseUtils.concatenateWhere(selection,
+                    CanonicalAddressesColumns.READ_RESTRICTION + " & " +
+                    ReadRestrictionValues.READ_RESTRICTION_RESTRICTED + " = 0");
+                }
 
                 cursor = db.query(TABLE_CANONICAL_ADDRESSES,
                         CANONICAL_ADDRESSES_COLUMNS_2,
@@ -493,6 +639,23 @@ public class MmsSmsProvider extends ContentProvider {
                         sortOrder);
                 break;
             case URI_SEARCH_SUGGEST: {
+                if(Flags.secureAccessToRestrictedRcsMessages()) {
+                    if (!SmsApplication.isDefaultSmsApplication(getContext(), callingPackage)) {
+                        throw new UnsupportedOperationException(
+                                "URI_SEARCH_SUGGEST is not supported for non-default SMS app");
+                    }
+                }
+                // Although the Flags.secureAccessToRestrictedRcsMessages() check above should
+                // restrict untrusted apps, this OTP filter check is performed unconditionally as
+                // a safety measure to ensure security even if the flag is disabled.
+                if (!TextUtils.isEmpty(otpFilter)) {
+                    return emptyCursor;
+                }
+                if (selectionBySubIds == null) {
+                    Log.d(LOG_TAG, "URI_CONVERSATIONS_SUGGEST - subId not associated with user.");
+                    return emptyCursor;
+                }
+
                 SEARCH_STRING[0] = uri.getQueryParameter("pattern") + '*' ;
 
                 // find the words which match the pattern using the snippet function.  The
@@ -507,7 +670,9 @@ public class MmsSmsProvider extends ContentProvider {
                             "with this query");
                 }
 
-                cursor = db.rawQuery(SEARCH_QUERY, SEARCH_STRING);
+                String searchQuery = SEARCH_QUERY + " AND " + selectionBySubIds.replace("'", "")
+                        + " ORDER BY snippet LIMIT 50;";
+                cursor = db.rawQuery(searchQuery, SEARCH_STRING);
                 break;
             }
             case URI_MESSAGE_ID_TO_THREAD: {
@@ -549,10 +714,16 @@ public class MmsSmsProvider extends ContentProvider {
                             "with this query");
                 }
 
+                if (selectionBySubIds == null) {
+                    Log.d(LOG_TAG, "URI_SEARCH - subId not associated with user.");
+                    return emptyCursor;
+                }
+
                 String searchString = uri.getQueryParameter("pattern") + "*";
 
                 try {
-                    cursor = db.rawQuery(getTextSearchQuery(smsTable, pduTable),
+                    cursor = db.rawQuery(getTextSearchQuery(smsTable, pduTable,
+                        canReadRestrictedMessages, otpFilter, selectionBySubIds),
                             new String[] { searchString, searchString });
                 } catch (Exception ex) {
                     Log.e(LOG_TAG, "got exception: " + ex.toString());
@@ -601,7 +772,7 @@ public class MmsSmsProvider extends ContentProvider {
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                 cursor = getUndeliveredMessages(projection, selection,
-                        selectionArgs, sortOrder, smsTable, pduTable);
+                        selectionArgs, sortOrder, smsTable, pduTable, canReadRestrictedMessages);
                 break;
             }
             case URI_DRAFT: {
@@ -611,7 +782,8 @@ public class MmsSmsProvider extends ContentProvider {
                 }
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
-                cursor = getDraftThread(projection, selection, sortOrder, smsTable, pduTable);
+                cursor = getDraftThread(projection, selection, sortOrder, smsTable, pduTable,
+                    canReadRestrictedMessages);
                 break;
             }
             case URI_FIRST_LOCKED_MESSAGE_BY_THREAD_ID: {
@@ -631,7 +803,7 @@ public class MmsSmsProvider extends ContentProvider {
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                 cursor = getFirstLockedMessage(projection, selection, sortOrder,
-                        smsTable, pduTable);
+                        smsTable, pduTable, canReadRestrictedMessages);
                 break;
             }
             case URI_FIRST_LOCKED_MESSAGE_ALL: {
@@ -642,7 +814,8 @@ public class MmsSmsProvider extends ContentProvider {
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
 
                 cursor = getFirstLockedMessage(
-                        projection, selection, sortOrder, smsTable, pduTable);
+                        projection, selection, sortOrder, smsTable, pduTable,
+                        canReadRestrictedMessages);
                 break;
             }
             default:
@@ -697,6 +870,12 @@ public class MmsSmsProvider extends ContentProvider {
                 ContentValues contentValues = new ContentValues(1);
                 contentValues.put(CanonicalAddressesColumns.ADDRESS, refinedAddress);
                 contentValues.put(CanonicalAddressesColumns.SUBSCRIPTION_ID, subId);
+                if (Flags.secureAccessToRestrictedRcsMessages()) {
+                    // New canonical addresses should be restricted by default. They become
+                    // unrestricted when any thread that they belong to becomes unrestricted.
+                    contentValues.put(CanonicalAddressesColumns.READ_RESTRICTION,
+                            ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
+                }
 
                 db = mOpenHelper.getWritableDatabase();
                 retVal = db.insert("canonical_addresses",
@@ -779,7 +958,7 @@ public class MmsSmsProvider extends ContentProvider {
      * Insert a record for a new thread.
      */
     private void insertThread(String recipientIds, int numberOfRecipients) {
-        ContentValues values = new ContentValues(4);
+        ContentValues values = new ContentValues(5);
 
         long date = System.currentTimeMillis();
         values.put(ThreadsColumns.DATE, date - date % 1000);
@@ -791,6 +970,12 @@ public class MmsSmsProvider extends ContentProvider {
             values.put(Threads.TYPE, Threads.BROADCAST_THREAD);
         }
         values.put(ThreadsColumns.MESSAGE_COUNT, 0);
+        if(Flags.secureAccessToRestrictedRcsMessages()) {
+            // New threads are created as restricted by default. They can be downgraded to
+            // unrestricted when an unrestricted message is inserted in the thread.
+            values.put(ThreadsColumns.READ_RESTRICTION,
+                    ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
+        }
 
         long result = mOpenHelper.getWritableDatabase().insert(TABLE_THREADS, null, values);
         Log.d(LOG_TAG, "insertThread: created new thread_id " + result +
@@ -804,12 +989,71 @@ public class MmsSmsProvider extends ContentProvider {
             "SELECT _id FROM threads " + "WHERE recipient_ids=?";
 
     /**
+     * Return the threads with the given recipient IDs.
+     *
+     * @param db The database to query.
+     * @param recipientIds The recipient IDs to query.
+     * @param canReadRestrictedMessages Whether the caller can read restricted messages.
+     * @return A cursor containing the threads with the given recipient IDs.
+     */
+    private static Cursor getThreads(SQLiteDatabase db, String recipientIds,
+            boolean canReadRestrictedMessages) {
+        if (Flags.secureAccessToRestrictedRcsMessages()) {
+            final String[] projection = new String[] {ThreadsColumns._ID};
+            final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+            qb.setTables(TABLE_THREADS);
+            qb.appendWhereStandalone(ThreadsColumns.RECIPIENT_IDS + " = ?");
+            if (!canReadRestrictedMessages) {
+                ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
+                    canReadRestrictedMessages);
+            }
+            return qb.query(db, projection, null, new String[] { recipientIds }, null, null, null);
+        } else {
+            return db.rawQuery(THREAD_QUERY, new String[] { recipientIds });
+        }
+    }
+
+    /**
      * Return the thread ID for this list of
      * recipients IDs.  If no thread exists with this ID, create
      * one and return it.  Callers should always use
      * Threads.getThreadId to access this information.
      */
-    private synchronized Cursor getThreadId(List<String> recipients) {
+
+    private synchronized Cursor getThreadId(List<String> recipients,
+            boolean canReadRestrictedMessages) {
+        long startTime = SystemClock.elapsedRealtime();
+        Cursor cursor = null;
+        try {
+            cursor = getThreadIdInternal(recipients, canReadRestrictedMessages);
+            int count = 0;
+            if (cursor != null) {
+                count = cursor.getCount(); // Force evaluation
+            }
+            ProviderMetricsLogger.logOperationLatency(
+                    getContext(),
+                    ProviderMetricsLogger.OPERATION_QUERY,
+                    ProviderMetricsLogger.TARGET_URI_THREAD_ID_RESOLUTION,
+                    startTime,
+                    count);
+        } catch (SQLiteDatabaseLockedException e) { // Lock
+            ProviderMetricsLogger.logDbLockContention(getContext(),
+                    ProviderMetricsLogger.OPERATION_QUERY,
+                    ProviderMetricsLogger.TARGET_URI_THREAD_ID_RESOLUTION);
+            throw e;
+        } catch (Exception e) {
+            Log.e("ProviderMetrics", "Database operation failed", e);
+            ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
+            throw e;
+        }
+        return cursor;
+    }
+
+    private synchronized Cursor getThreadIdInternal(List<String> recipients,
+            boolean canReadRestrictedMessages) {
+        // Read restriction does not need to be enforced when assembling addresses for a thread.
+        // This method already verifies if the caller has the permission to create a new thread and
+        // new canonical addresses will be created as restricted by default.
         Set<Long> addressIds = getAddressIds(recipients);
         String recipientIds = "";
 
@@ -842,9 +1086,14 @@ public class MmsSmsProvider extends ContentProvider {
         Cursor cursor = null;
         try {
             // Find the thread with the given recipients
-            cursor = db.rawQuery(THREAD_QUERY, selectionArgs);
-
+            cursor = getThreads(db, recipientIds, canReadRestrictedMessages);
             if (cursor.getCount() == 0) {
+                // If the caller doesn't have permission to access a restricted thread, or the
+                // thread doesn't exist, don't allow them to create a new thread.
+                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                    return cursor;
+                }
+
                 // No thread with those recipients exists, so create the thread.
                 cursor.close();
 
@@ -918,8 +1167,21 @@ public class MmsSmsProvider extends ContentProvider {
      * Return existing threads in the database.
      */
     private Cursor getSimpleConversations(String[] projection, String selection,
-            String[] selectionArgs, String sortOrder) {
-        return mOpenHelper.getReadableDatabase().query(TABLE_THREADS, projection,
+            String[] selectionArgs, boolean canReadRestrictedMessages, String otpFilter) {
+        final String table = TextUtils.isEmpty(otpFilter)
+                ? TABLE_THREADS
+                : getOtpRedactedThreadsTable(otpFilter);
+        if (Flags.secureAccessToRestrictedRcsMessages()) {
+            final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+            qb.setTables(table);
+            if (!canReadRestrictedMessages) {
+                ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
+                        canReadRestrictedMessages);
+            }
+            return qb.query(mOpenHelper.getReadableDatabase(), projection, selection, selectionArgs,
+                    null, null, " date DESC");
+        }
+        return mOpenHelper.getReadableDatabase().query(table, projection,
                 selection, selectionArgs, null, null, " date DESC");
     }
 
@@ -940,13 +1202,18 @@ public class MmsSmsProvider extends ContentProvider {
      *   ;
      */
     private Cursor getDraftThread(String[] projection, String selection,
-            String sortOrder, String smsTable, String pduTable) {
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages) {
         String[] innerProjection = new String[] {BaseColumns._ID, Conversations.THREAD_ID};
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
 
         mmsQueryBuilder.setTables(pduTable);
         smsQueryBuilder.setTables(smsTable);
+
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+                canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+                canReadRestrictedMessages);
 
         String mmsSubQuery = mmsQueryBuilder.buildUnionSubQuery(
                 MmsSms.TYPE_DISCRIMINATOR_COLUMN, innerProjection,
@@ -1000,12 +1267,18 @@ public class MmsSmsProvider extends ContentProvider {
      * messages.
      */
     private Cursor getConversations(String[] projection, String selection,
-            String sortOrder, String smsTable, String pduTable) {
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages,
+            String otpFilter) {
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
 
         mmsQueryBuilder.setTables(pduTable);
         smsQueryBuilder.setTables(smsTable);
+
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+                canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+                canReadRestrictedMessages);
 
         String[] columns = handleNullMessageProjection(projection);
         String[] innerMmsProjection = makeProjectionWithDateAndThreadId(
@@ -1017,10 +1290,15 @@ public class MmsSmsProvider extends ContentProvider {
                 MMS_COLUMNS, 1, "mms",
                 concatSelections(selection, MMS_CONVERSATION_CONSTRAINT),
                 "thread_id", "date = MAX(date)");
+        String smsSelection = concatSelections(selection, SMS_CONVERSATION_CONSTRAINT);
+        if (!TextUtils.isEmpty(otpFilter)) {
+            smsSelection = concatSelections(smsSelection, otpFilter);
+        }
+
         String smsSubQuery = smsQueryBuilder.buildUnionSubQuery(
                 MmsSms.TYPE_DISCRIMINATOR_COLUMN, innerSmsProjection,
                 SMS_COLUMNS, 1, "sms",
-                concatSelections(selection, SMS_CONVERSATION_CONSTRAINT),
+                smsSelection,
                 "thread_id", "date = MAX(date)");
         SQLiteQueryBuilder unionQueryBuilder = new SQLiteQueryBuilder();
 
@@ -1053,12 +1331,17 @@ public class MmsSmsProvider extends ContentProvider {
      * there is *any* locked message, not the actual messages themselves.
      */
     private Cursor getFirstLockedMessage(String[] projection, String selection,
-            String sortOrder, String smsTable, String pduTable) {
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages) {
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
 
         mmsQueryBuilder.setTables(pduTable);
         smsQueryBuilder.setTables(smsTable);
+
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+            canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+            canReadRestrictedMessages);
 
         String[] idColumn = new String[] { BaseColumns._ID };
 
@@ -1096,9 +1379,10 @@ public class MmsSmsProvider extends ContentProvider {
      * and SMS.
      */
     private Cursor getCompleteConversations(String[] projection,
-            String selection, String sortOrder, String smsTable, String pduTable) {
+            String selection, String sortOrder, String smsTable, String pduTable,
+            boolean canReadRestrictedMessages, String otpFilter) {
         String unionQuery = buildConversationQuery(projection, selection, sortOrder, smsTable,
-                pduTable);
+                pduTable, canReadRestrictedMessages, otpFilter);
 
         return mOpenHelper.getReadableDatabase().rawQuery(unionQuery, EMPTY_STRING_ARRAY);
     }
@@ -1127,7 +1411,8 @@ public class MmsSmsProvider extends ContentProvider {
      */
     private Cursor getConversationMessages(
             String threadIdString, String[] projection, String selection,
-            String sortOrder, String smsTable, String pduTable) {
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages,
+            String otpFilter) {
         try {
             Long.parseLong(threadIdString);
         } catch (NumberFormatException exception) {
@@ -1138,7 +1423,8 @@ public class MmsSmsProvider extends ContentProvider {
         String finalSelection = concatSelections(
                 selection, "thread_id = " + threadIdString);
         String unionQuery = buildConversationQuery(projection, finalSelection, sortOrder, smsTable,
-                pduTable);
+                pduTable, canReadRestrictedMessages, otpFilter);
+
 
         return mOpenHelper.getReadableDatabase().rawQuery(unionQuery, EMPTY_STRING_ARRAY);
     }
@@ -1164,7 +1450,8 @@ public class MmsSmsProvider extends ContentProvider {
      */
     private Cursor getMessagesByPhoneNumber(
             String phoneNumber, String[] projection, String selection,
-            String sortOrder, String smsTable, String pduTable) {
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages,
+            String otpFilter) {
         int minMatch =
             getContext().getResources().getInteger(
                     com.android.internal.R.integer.config_phonenumber_compare_min_match);
@@ -1177,6 +1464,12 @@ public class MmsSmsProvider extends ContentProvider {
                         selection,
                         "(address=? OR PHONE_NUMBERS_EQUAL(address, ?" +
                         (mUseStrictPhoneNumberComparation ? ", 1))" : ", 0, " + minMatch + "))"));
+
+        String smsSelectionWithOtp = finalSmsSelection;
+        if (!TextUtils.isEmpty(otpFilter)) {
+            smsSelectionWithOtp = concatSelections(finalSmsSelection, otpFilter);
+        }
+
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
 
@@ -1191,13 +1484,18 @@ public class MmsSmsProvider extends ContentProvider {
                 "AS matching_addresses");
         smsQueryBuilder.setTables(smsTable);
 
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+                canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+                canReadRestrictedMessages);
+
         String[] columns = handleNullMessageProjection(projection);
         String mmsSubQuery = mmsQueryBuilder.buildUnionSubQuery(
                 MmsSms.TYPE_DISCRIMINATOR_COLUMN, columns, MMS_COLUMNS,
                 0, "mms", finalMmsSelection, null, null);
         String smsSubQuery = smsQueryBuilder.buildUnionSubQuery(
                 MmsSms.TYPE_DISCRIMINATOR_COLUMN, columns, SMS_COLUMNS,
-                0, "sms", finalSmsSelection, null, null);
+                0, "sms", smsSelectionWithOtp, null, null);
         SQLiteQueryBuilder unionQueryBuilder = new SQLiteQueryBuilder();
 
         unionQueryBuilder.setDistinct(true);
@@ -1214,7 +1512,8 @@ public class MmsSmsProvider extends ContentProvider {
      */
     private Cursor getConversationById(
             String threadIdString, String[] projection, String selection,
-            String[] selectionArgs, String sortOrder) {
+            String[] selectionArgs, String sortOrder, boolean canReadRestrictedMessages,
+            String otpFilter) {
         try {
             Long.parseLong(threadIdString);
         } catch (NumberFormatException exception) {
@@ -1228,7 +1527,12 @@ public class MmsSmsProvider extends ContentProvider {
         String[] columns = handleNullThreadsProjection(projection);
 
         queryBuilder.setDistinct(true);
-        queryBuilder.setTables(TABLE_THREADS);
+        final String table = TextUtils.isEmpty(otpFilter)
+                ? TABLE_THREADS
+                : getOtpRedactedThreadsTable(otpFilter);
+        queryBuilder.setTables(table);
+        ReadRestriction.appendReadRestrictionToQuery(queryBuilder, TABLE_THREADS,
+                canReadRestrictedMessages);
         return queryBuilder.query(
                 mOpenHelper.getReadableDatabase(), columns, finalSelection,
                 selectionArgs, sortOrder, null, null);
@@ -1253,14 +1557,20 @@ public class MmsSmsProvider extends ContentProvider {
 
     private Cursor getUndeliveredMessages(
             String[] projection, String selection, String[] selectionArgs,
-            String sortOrder, String smsTable, String pduTable) {
-        String[] mmsProjection = createMmsProjection(projection, pduTable);
+            String sortOrder, String smsTable, String pduTable, boolean canReadRestrictedMessages) {
+        String[] columns = handleNullMessageProjection(projection);
+        String[] mmsColumns = createMmsProjection(columns, pduTable);
 
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
 
         mmsQueryBuilder.setTables(joinPduAndPendingMsgTables(pduTable));
         smsQueryBuilder.setTables(smsTable);
+
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+                canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+                canReadRestrictedMessages);
 
         String finalMmsSelection = concatSelections(
                 selection, Mms.MESSAGE_BOX + " = " + Mms.MESSAGE_BOX_OUTBOX);
@@ -1269,12 +1579,10 @@ public class MmsSmsProvider extends ContentProvider {
                 + " OR " + Sms.TYPE + " = " + Sms.MESSAGE_TYPE_FAILED
                 + " OR " + Sms.TYPE + " = " + Sms.MESSAGE_TYPE_QUEUED + ")");
 
-        String[] smsColumns = handleNullMessageProjection(projection);
-        String[] mmsColumns = handleNullMessageProjection(mmsProjection);
         String[] innerMmsProjection = makeProjectionWithDateAndThreadId(
                 mmsColumns, 1000);
         String[] innerSmsProjection = makeProjectionWithDateAndThreadId(
-                smsColumns, 1);
+                columns, 1);
 
         Set<String> columnsPresentInTable = new HashSet<String>(MMS_COLUMNS);
         columnsPresentInTable.add(pduTable + "._id");
@@ -1299,7 +1607,7 @@ public class MmsSmsProvider extends ContentProvider {
         outerQueryBuilder.setTables("(" + unionQuery + ")");
 
         String outerQuery = outerQueryBuilder.buildQuery(
-                smsColumns, null, null, null, sortOrder, null);
+                columns, null, null, null, sortOrder, null);
 
         return mOpenHelper.getReadableDatabase().rawQuery(outerQuery, EMPTY_STRING_ARRAY);
     }
@@ -1319,8 +1627,10 @@ public class MmsSmsProvider extends ContentProvider {
     }
 
     private static String buildConversationQuery(String[] projection,
-            String selection, String sortOrder, String smsTable, String pduTable) {
-        String[] mmsProjection = createMmsProjection(projection, pduTable);
+            String selection, String sortOrder, String smsTable, String pduTable,
+            boolean canReadRestrictedMessages, String otpFilter) {
+        String[] columns = handleNullMessageProjection(projection);
+        String[] mmsColumns = createMmsProjection(columns, pduTable);
 
         SQLiteQueryBuilder mmsQueryBuilder = new SQLiteQueryBuilder();
         SQLiteQueryBuilder smsQueryBuilder = new SQLiteQueryBuilder();
@@ -1330,10 +1640,13 @@ public class MmsSmsProvider extends ContentProvider {
         mmsQueryBuilder.setTables(joinPduAndPendingMsgTables(pduTable));
         smsQueryBuilder.setTables(smsTable);
 
-        String[] smsColumns = handleNullMessageProjection(projection);
-        String[] mmsColumns = handleNullMessageProjection(mmsProjection);
+        ReadRestriction.appendRestrictedToQuery(mmsQueryBuilder, pduTable,
+                canReadRestrictedMessages);
+        ReadRestriction.appendRestrictedToQuery(smsQueryBuilder, smsTable,
+                canReadRestrictedMessages);
+
         String[] innerMmsProjection = makeProjectionWithNormalizedDate(mmsColumns, 1000);
-        String[] innerSmsProjection = makeProjectionWithNormalizedDate(smsColumns, 1);
+        String[] innerSmsProjection = makeProjectionWithNormalizedDate(columns, 1);
 
         Set<String> columnsPresentInTable = new HashSet<String>(MMS_COLUMNS);
         columnsPresentInTable.add(pduTable + "._id");
@@ -1346,9 +1659,14 @@ public class MmsSmsProvider extends ContentProvider {
                 columnsPresentInTable, 0, "mms",
                 concatSelections(mmsSelection, MMS_CONVERSATION_CONSTRAINT),
                 null, null);
+        String smsSelection = concatSelections(selection, SMS_CONVERSATION_CONSTRAINT);
+        if (!TextUtils.isEmpty(otpFilter)) {
+            smsSelection = concatSelections(smsSelection, otpFilter);
+        }
+
         String smsSubQuery = smsQueryBuilder.buildUnionSubQuery(
                 MmsSms.TYPE_DISCRIMINATOR_COLUMN, innerSmsProjection, SMS_COLUMNS,
-                0, "sms", concatSelections(selection, SMS_CONVERSATION_CONSTRAINT),
+                0, "sms", smsSelection,
                 null, null);
         SQLiteQueryBuilder unionQueryBuilder = new SQLiteQueryBuilder();
 
@@ -1363,7 +1681,7 @@ public class MmsSmsProvider extends ContentProvider {
         outerQueryBuilder.setTables("(" + unionQuery + ")");
 
         return outerQueryBuilder.buildQuery(
-                smsColumns, null, null, null, sortOrder, null);
+                columns, null, null, null, sortOrder, null);
     }
 
     @Override
@@ -1373,14 +1691,47 @@ public class MmsSmsProvider extends ContentProvider {
 
     @Override
     public int delete(Uri uri, String selection, String[] selectionArgs) {
+        long startTime = SystemClock.elapsedRealtime();
+        int result = 0;
+        try {
+            result = deleteInternal(uri, selection, selectionArgs);
+            ProviderMetricsLogger.logOperationLatency(
+                    getContext(),
+                    ProviderMetricsLogger.OPERATION_DELETE,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS,
+                    startTime,
+                    result);
+        } catch (SQLiteDatabaseLockedException e) { // Lock
+            ProviderMetricsLogger.logDbLockContention(getContext(),
+                    ProviderMetricsLogger.OPERATION_DELETE,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS);
+            throw e;
+        } catch (Exception e) {
+            Log.e("ProviderMetrics", "Database operation failed", e);
+            ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
+            throw e;
+        }
+        return result;
+    }
+
+    /** Internal implementation of the database operation. */
+    public int deleteInternal(Uri uri, String selection, String[] selectionArgs) {
         final UserHandle callerUserHandle = Binder.getCallingUserHandle();
         String selectionBySubIds;
         final long token = Binder.clearCallingIdentity();
         try {
             // Filter MMS/SMS based on subId
-            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle);
+            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle,
+                    /* tableName= */ null);
         } finally {
             Binder.restoreCallingIdentity(token);
+        }
+
+        // The delete operation is already restricted to WRITE_SMS permission, so we don't need
+        // further restriction for deleting restricted messages.
+        if (Flags.secureAccessToRestrictedRcsMessages()) {
+            SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, selection,
+                    /* sortOrder= */ null, LOG_TAG);
         }
 
         SQLiteDatabase db = mOpenHelper.getWritableDatabase();
@@ -1459,6 +1810,31 @@ public class MmsSmsProvider extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
+        long startTime = SystemClock.elapsedRealtime();
+        Uri result = null;
+        try {
+            result = insertInternal(uri, values);
+            ProviderMetricsLogger.logOperationLatency(
+                    getContext(),
+                    ProviderMetricsLogger.OPERATION_INSERT,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS,
+                    startTime,
+                    1);
+        } catch (SQLiteDatabaseLockedException e) { // Lock
+            ProviderMetricsLogger.logDbLockContention(getContext(),
+                    ProviderMetricsLogger.OPERATION_INSERT,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS);
+            throw e;
+        } catch (Exception e) {
+            Log.e("ProviderMetrics", "Database operation failed", e);
+            ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
+            throw e;
+        }
+        return result;
+    }
+
+    /** Internal implementation of the database operation. */
+    public Uri insertInternal(Uri uri, ContentValues values) {
         final UserHandle callerUserHandle = Binder.getCallingUserHandle();
         final int callerUid = Binder.getCallingUid();
         SQLiteDatabase db = mOpenHelper.getWritableDatabase();
@@ -1497,6 +1873,12 @@ public class MmsSmsProvider extends ContentProvider {
                 if (SubscriptionManager.isValidSubscriptionId(defaultSmsSubId)) {
                     values.put(CanonicalAddressesColumns.SUBSCRIPTION_ID, defaultSmsSubId);
                 }
+                if (Flags.secureAccessToRestrictedRcsMessages()) {
+                    // New canonical addresses should be restricted by default. They become
+                    // unrestricted when any thread that they belong to becomes unrestricted.
+                    values.put(CanonicalAddressesColumns.READ_RESTRICTION,
+                            ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
+                }
             }
 
             long rowId = db.insert(TABLE_CANONICAL_ADDRESSES, null, values);
@@ -1508,6 +1890,32 @@ public class MmsSmsProvider extends ContentProvider {
     @Override
     public int update(Uri uri, ContentValues values,
             String selection, String[] selectionArgs) {
+        long startTime = SystemClock.elapsedRealtime();
+        int result = 0;
+        try {
+            result = updateInternal(uri, values, selection, selectionArgs);
+            ProviderMetricsLogger.logOperationLatency(
+                    getContext(),
+                    ProviderMetricsLogger.OPERATION_UPDATE,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS,
+                    startTime,
+                    result);
+        } catch (SQLiteDatabaseLockedException e) { // Lock
+            ProviderMetricsLogger.logDbLockContention(getContext(),
+                    ProviderMetricsLogger.OPERATION_UPDATE,
+                    ProviderMetricsLogger.TARGET_URI_CONVERSATIONS);
+            throw e;
+        } catch (Exception e) {
+            Log.e("ProviderMetrics", "Database operation failed", e);
+            ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
+            throw e;
+        }
+        return result;
+    }
+
+    /** Internal implementation of the database operation. */
+    public int updateInternal(Uri uri, ContentValues values,
+            String selection, String[] selectionArgs) {
         final int callerUid = Binder.getCallingUid();
         final UserHandle callerUserHandle = Binder.getCallingUserHandle();
         final String callerPkg = getCallingPackage();
@@ -1516,7 +1924,8 @@ public class MmsSmsProvider extends ContentProvider {
         final long token = Binder.clearCallingIdentity();
         try {
             // Filter MMS/SMS based on subId.
-            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle);
+            selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(), callerUserHandle,
+                    /* tableName= */ null);
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -1564,6 +1973,11 @@ public class MmsSmsProvider extends ContentProvider {
                 String finalSelection = TextUtils.isEmpty(selection)
                         ? extraSelection : extraSelection + " AND " + selection;
 
+                if (Flags.secureAccessToRestrictedRcsMessages()
+                        && values.containsKey(CanonicalAddressesColumns.READ_RESTRICTION)) {
+                    throw new UnsupportedOperationException(
+                            "Updating read_restriction column is not supported.");
+                }
                 affectedRows = db.update(TABLE_CANONICAL_ADDRESSES, values, finalSelection, null);
                 break;
             }
@@ -1594,6 +2008,18 @@ public class MmsSmsProvider extends ContentProvider {
                     MmsSms.CONTENT_URI, null, true, UserHandle.USER_ALL);
         }
         return affectedRows;
+    }
+
+    // This method is to support unit test override
+    protected String getOtpFilter(int callerUid, String callingPackage,
+            UserHandle callerUserHandle) {
+        boolean canReadOtpSms = ProviderUtil.canReadOtpSms(getContext(), callerUid, callingPackage);
+        if (!canReadOtpSms && Telephony.Sms.isOtpRedactionEnabled(getContext())) {
+            return ProviderUtil.getOtpWhereFilter(getContext(), callingPackage,
+                    callerUserHandle);
+        } else {
+            return "";
+        }
     }
 
     private int updateConversation(String threadIdString, ContentValues values, String selection,

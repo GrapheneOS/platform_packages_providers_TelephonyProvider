@@ -159,6 +159,50 @@ public class MmsSmsDatabaseHelperTest {
         }
     }
 
+    @Test
+    public void testDBHelperOnUpgrade_pduIndexCreated() {
+        Log.d(TAG, "testDBHelperOnUpgrade_pduIndexCreated");
+        SQLiteDatabase db = SQLiteDatabase.create(null);
+        // Create pdu table as it was before version 74
+        db.execSQL(MmsSmsDatabaseHelper.CREATE_PDU_TABLE_STR);
+        db.setVersion(73);
+
+        // Run upgrade
+        mMmsSmsDatabaseHelper.onUpgrade(db, 73, 74);
+
+        boolean indexExists = false;
+        try (Cursor cursor = db.rawQuery("PRAGMA index_list('pdu')", null)) {
+            while (cursor.moveToNext()) {
+                String indexName = cursor.getString(cursor.getColumnIndex("name"));
+                if ("pduThreadIdReadDateIndex".equals(indexName)) {
+                    indexExists = true;
+                    break;
+                }
+            }
+        }
+        assertTrue("Index pduThreadIdReadDateIndex should exist after upgrade from 73 to 74",
+                indexExists);
+    }
+
+    @Test
+    public void testDBHelperOnCreate_pduIndexCreated() {
+        Log.d(TAG, "testDBHelperOnCreate_pduIndexCreated");
+        SQLiteDatabase db = SQLiteDatabase.create(null);
+        mMmsSmsDatabaseHelper.onCreate(db);
+
+        boolean indexExists = false;
+        try (Cursor cursor = db.rawQuery("PRAGMA index_list('pdu')", null)) {
+            while (cursor.moveToNext()) {
+                String indexName = cursor.getString(cursor.getColumnIndex("name"));
+                if ("pduThreadIdReadDateIndex".equals(indexName)) {
+                    indexExists = true;
+                    break;
+                }
+            }
+        }
+        assertTrue("Index pduThreadIdReadDateIndex should exist in new DB", indexExists);
+    }
+
     /**
      * Helper for an in-memory DB used to test MmsSmsDatabaseHelper
      *

@@ -103,6 +103,7 @@ import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.PersistableBundle;
 import android.os.Process;
@@ -130,11 +131,14 @@ import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.telephony.TelephonyPermissions;
 import com.android.internal.telephony.TelephonyStatsLog;
+import com.android.internal.telephony.flags.Flags;
+import com.android.internal.telephony.util.WorkerThread;
 import com.android.internal.util.XmlUtils;
 
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileDescriptor;
@@ -165,7 +169,32 @@ public class TelephonyProvider extends ContentProvider
     private static final boolean DBG = true;
     private static final boolean VDBG = false; // STOPSHIP if true
 
-    private static final int DATABASE_VERSION = 74 << 16;
+    private volatile Handler mBackupHandler;
+    private final Object mBackupHandlerLock = new Object();
+
+    @VisibleForTesting
+    protected void setBackupHandler(Handler handler) {
+        mBackupHandler = handler;
+    }
+
+    @VisibleForTesting
+    Handler getBackupHandler() {
+        if (Flags.writeSimAsync()) {
+            if (mBackupHandler == null) {
+                synchronized (mBackupHandlerLock) {
+                    if (mBackupHandler == null) {
+                        // Lazily initialize the handler to ensure background tasks can be posted
+                        // even if onCreate was not called (e.g. in some test scenarios).
+                        mBackupHandler = WorkerThread.getHandler();
+                        log("getBackupHandler: Initialized mBackupHandler");
+                    }
+                }
+            }
+        }
+        return mBackupHandler;
+    }
+
+    private static final int DATABASE_VERSION = 78 << 16;
     private static final int URL_UNKNOWN = 0;
     private static final int URL_TELEPHONY = 1;
     private static final int URL_CURRENT = 2;
@@ -282,6 +311,7 @@ public class TelephonyProvider extends ContentProvider
     static Boolean s_apnSourceServiceExists;
 
     protected final Object mLock = new Object();
+    private final Object mSimSettingsFileLock = new Object();
     @GuardedBy("mLock")
     private IApnSourceService mIApnSourceService;
     private Injector mInjector;
@@ -504,6 +534,8 @@ public class TelephonyProvider extends ContentProvider
         SIM_INFO_COLUMNS_TO_BACKUP.put(
                 Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_VOICE_SERVICE_POLICY,
                 Cursor.FIELD_TYPE_STRING);
+        SIM_INFO_COLUMNS_TO_BACKUP.put(
+                Telephony.SimInfo.COLUMN_IS_PRIVATE_NETWORK, Cursor.FIELD_TYPE_INTEGER);
     }
 
     @VisibleForTesting
@@ -639,6 +671,7 @@ public class TelephonyProvider extends ContentProvider
                 + Telephony.SimInfo.COLUMN_NR_ADVANCED_CALLING_ENABLED + " INTEGER DEFAULT -1,"
                 + Telephony.SimInfo.COLUMN_PHONE_NUMBER_SOURCE_CARRIER + " TEXT,"
                 + Telephony.SimInfo.COLUMN_PHONE_NUMBER_SOURCE_IMS + " TEXT,"
+                + Telephony.SimInfo.COLUMN_PHONE_NUMBER_SOURCE_TS43 + " TEXT,"
                 + Telephony.SimInfo.COLUMN_PORT_INDEX + "  INTEGER DEFAULT -1,"
                 + Telephony.SimInfo.COLUMN_USAGE_SETTING + " INTEGER DEFAULT "
                 + SubscriptionManager.USAGE_SETTING_UNKNOWN + ","
@@ -648,7 +681,7 @@ public class TelephonyProvider extends ContentProvider
                 + UserHandle.USER_NULL + ","
                 + Telephony.SimInfo.COLUMN_SATELLITE_ENABLED + " INTEGER DEFAULT 0,"
                 + Telephony.SimInfo.COLUMN_SATELLITE_ATTACH_ENABLED_FOR_CARRIER
-                + " INTEGER DEFAULT 1, "
+                + " INTEGER DEFAULT -1, "
                 + Telephony.SimInfo.COLUMN_IS_ONLY_NTN + " INTEGER DEFAULT 0, "
                 + Telephony.SimInfo.COLUMN_SERVICE_CAPABILITIES + " INTEGER DEFAULT "
                 + SubscriptionManager.getAllServiceCapabilityBitmasks() + ","
@@ -662,7 +695,10 @@ public class TelephonyProvider extends ContentProvider
                 + Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_DATA_PLAN_PLMNS + " TEXT,"
                 + Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_SERVICE_TYPE_MAP + " TEXT,"
                 + Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_DATA_SERVICE_POLICY + " TEXT,"
-                + Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_VOICE_SERVICE_POLICY + " TEXT"
+                + Telephony.SimInfo.COLUMN_SATELLITE_ENTITLEMENT_VOICE_SERVICE_POLICY + " TEXT,"
+                + Telephony.SimInfo.COLUMN_IS_PRIVATE_NETWORK + " INTEGER DEFAULT 0,"
+                + Telephony.SimInfo.COLUMN_STREAMING_APP_MAX_DOWNLINK_KBPS + " INTEGER DEFAULT -1,"
+                + Telephony.SimInfo.COLUMN_STREAMING_APP_MAX_UPLINK_KBPS + " INTEGER DEFAULT -1"
                 + ");";
     }
 
@@ -1358,10 +1394,18 @@ public class TelephonyProvider extends ContentProvider
                             + Telephony.SimInfo.COLUMN_WFC_IMS_ENABLED + " INTEGER DEFAULT -1;");
                     db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
                             + Telephony.SimInfo.COLUMN_WFC_IMS_MODE + " INTEGER DEFAULT -1;");
-                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
-                            + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_MODE + " INTEGER DEFAULT -1;");
-                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
-                            + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_ENABLED + " INTEGER DEFAULT -1;");
+                    db.execSQL(
+                            "ALTER TABLE "
+                                    + SIMINFO_TABLE
+                                    + " ADD COLUMN "
+                                    + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_MODE
+                                    + " INTEGER DEFAULT -1;");
+                    db.execSQL(
+                            "ALTER TABLE "
+                                    + SIMINFO_TABLE
+                                    + " ADD COLUMN "
+                                    + Telephony.SimInfo.COLUMN_WFC_IMS_ROAMING_ENABLED
+                                    + " INTEGER DEFAULT -1;");
                 } catch (SQLiteException e) {
                     if (DBG) {
                         log("onUpgrade skipping " + CARRIERS_TABLE + " upgrade. " +
@@ -2160,26 +2204,47 @@ public class TelephonyProvider extends ContentProvider
 
             if (oldVersion < (72 << 16 | 6)) {
                 try {
-                    // Try to update the siminfo table with new columns.
+                    /*
+                     * Defensive check for database upgrade to version 72.
+                     *
+                     * Context:
+                     * A constant for a column was renamed from 'IS_NTN' to 'IS_ONLY_NTN'. This
+                     * change was incorrectly backported to the v64 upgrade logic.
+                     *
+                     * Problem:
+                     * For devices upgrading directly from a version prior to v64 to v72, the v64
+                     * logic first adds the 'is_only_ntn' column. The v72 logic then attempts to add
+                     * it again, causing a "duplicate column name" exception.
+                     *
+                     * Solution:
+                     * This block robustly handles all upgrade paths by using defensive checks for
+                     * known issues and a try-catch for any other unexpected SQLite exceptions.
+                     */
+
+                    // This column is new to v72 and has no upgrade conflicts. Add directly.
                     db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
                             + Telephony.SimInfo.COLUMN_SATELLITE_ESOS_SUPPORTED
                             + " INTEGER DEFAULT 0;");
-                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
-                            + Telephony.SimInfo.COLUMN_IS_ONLY_NTN + " INTEGER DEFAULT 0;");
 
-                    // Copy the value of the previous column (COLUMN_IS_NTN) to the new column
-                    // (COLUMN_IS_ONLY_NTN) for all rows in the sim_info table.
+                    // Defensively add 'is_only_ntn' only if it doesn't already exist.
+                    // This is the specific fix for the "prior to v64" to v72 upgrade path.
+                    if (!columnExists(db, SIMINFO_TABLE, Telephony.SimInfo.COLUMN_IS_ONLY_NTN)) {
+                        db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
+                                + Telephony.SimInfo.COLUMN_IS_ONLY_NTN + " INTEGER DEFAULT 0;");
+                    }
+
+                    // If the old 'is_ntn' column exists, migrate its data to the new column and
+                    // drop it.
                     final String columnIsNtn = "is_ntn";
-                    db.execSQL("UPDATE " + SIMINFO_TABLE + " SET "
-                            + Telephony.SimInfo.COLUMN_IS_ONLY_NTN + " = " + columnIsNtn + ";");
-
-                    // ALTER TABLE siminfo DROP is_ntn;
-                    db.execSQL(
-                            "ALTER TABLE " + SIMINFO_TABLE + " DROP COLUMN " + columnIsNtn + ";");
+                    if (columnExists(db, SIMINFO_TABLE, columnIsNtn)) {
+                        db.execSQL("UPDATE " + SIMINFO_TABLE + " SET "
+                                + Telephony.SimInfo.COLUMN_IS_ONLY_NTN + " = " + columnIsNtn + ";");
+                        db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " DROP COLUMN " + columnIsNtn
+                                + ";");
+                    }
                 } catch (SQLiteException e) {
                     if (DBG) {
-                        log("onUpgrade failed to update " + SIMINFO_TABLE
-                                + " to add is satellite esos supported");
+                        log("onUpgrade failed to update " + SIMINFO_TABLE + " to version 72: " + e);
                     }
                 }
                 oldVersion = 72 << 16 | 6;
@@ -2226,6 +2291,75 @@ public class TelephonyProvider extends ContentProvider
                 }
                 oldVersion = 74 << 16 | 6;
             }
+
+            if (oldVersion < (75 << 16 | 6)) {
+                try {
+                    // Try to update the siminfo table with new columns.
+                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
+                            + Telephony.SimInfo.COLUMN_PHONE_NUMBER_SOURCE_TS43
+                            + " TEXT;");
+                } catch (SQLiteException e) {
+                    if (DBG) {
+                        log("onUpgrade failed to update " + SIMINFO_TABLE
+                                + " to add phone numbers. ");
+                    }
+                }
+                oldVersion = 75 << 16 | 6;
+            }
+
+            if (oldVersion < (76 << 16 | 6)) {
+                try {
+                    // Try to update the siminfo table with new columns.
+                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
+                            + Telephony.SimInfo.COLUMN_IS_PRIVATE_NETWORK
+                            + " INTEGER DEFAULT 0;");
+                } catch (SQLiteException e) {
+                    if (DBG) {
+                        log("onUpgrade failed to update " + SIMINFO_TABLE
+                                + " to add is private network.");
+                    }
+                }
+                oldVersion = 76 << 16 | 6;
+            }
+
+            if (oldVersion < (77 << 16 | 6)) {
+                try {
+                    // Try to update the siminfo table with new columns.
+                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
+                            + Telephony.SimInfo
+                            .COLUMN_STREAMING_APP_MAX_DOWNLINK_KBPS
+                            + "  INTEGER DEFAULT -1;");
+                    db.execSQL("ALTER TABLE " + SIMINFO_TABLE + " ADD COLUMN "
+                            + Telephony.SimInfo
+                            .COLUMN_STREAMING_APP_MAX_UPLINK_KBPS
+                            + "  INTEGER DEFAULT -1;");
+                } catch (SQLiteException e) {
+                    if (DBG) {
+                        log("onUpgrade failed to update " + SIMINFO_TABLE
+                                + " to add phone numbers. ");
+                    }
+                }
+                oldVersion = 77 << 16 | 6;
+            }
+
+            if (oldVersion < (78 << 16 | 6)) {
+                // Satellite attach should follow the device-specific configuration overlay.
+                // Previous database versions incorrectly defaulted to 1 (enabled). We update
+                // all existing rows to -1 (unset) so the config overlay
+                // (config_satellite_enabled_reason_user_default) is respected.
+                try {
+                    db.execSQL("UPDATE " + SIMINFO_TABLE + " SET "
+                            + Telephony.SimInfo.COLUMN_SATELLITE_ATTACH_ENABLED_FOR_CARRIER
+                            + "=-1");
+                } catch (SQLiteException e) {
+                    if (DBG) {
+                        log("onUpgrade failed to update " + SIMINFO_TABLE
+                                + " to set satellite attach enabled to unset (-1)");
+                    }
+                }
+                oldVersion = 78 << 16 | 6;
+            }
+
             if (DBG) {
                 log("dbh.onUpgrade:- db=" + db + " oldV=" + oldVersion + " newV=" + newVersion);
             }
@@ -2742,8 +2876,12 @@ public class TelephonyProvider extends ContentProvider
                             }
                         } catch (SQLException e) {
                             if (VDBG)
-                                log("dbh.copyPreservedApnsToNewTable insertWithOnConflict exception " +
-                                        e + " for cv " + cv);
+                                log(
+                                        "dbh.copyPreservedApnsToNewTable insertWithOnConflict"
+                                            + " exception "
+                                                + e
+                                                + " for cv "
+                                                + cv);
                             // Insertion failed which could be due to a conflict. Check if that is
                             // the case and merge the entries
                             Cursor oldRow = selectConflictingRow(db,
@@ -3750,12 +3888,25 @@ public class TelephonyProvider extends ContentProvider
         return resultBundle;
     }
 
+    private @Nullable PersistableBundle dataToPersistableBundle(byte[] data) {
+        if (data == null) return null;
+        try (ByteArrayInputStream bis = new ByteArrayInputStream(data)) {
+            return PersistableBundle.readFromStream(bis);
+        } catch (IOException e) {
+            loge("Failed to convert byte[] to PersistableBundle" + e);
+            return null;
+        }
+    }
+
     /**
      * Attempts to restore the backed up sim-specific configs to device. End result is SimInfoDB is
      * modified to match any backed up configs for the appropriate inserted sims.
      *
-     * @param bundle containing the data to be restored. If {@code null}, then backed up
-     * data should already be in internal storage and will be retrieved from there.
+     * @param bundle A {@link PersistableBundle} containing the data to be restored. This bundle
+     * is typically created by {@link #getSimSpecificDataToBackUp()} and contains a top-level
+     * bundle with {@link #KEY_BACKUP_DATA_FORMAT_VERSION} and nested {@link PersistableBundle}s
+     * for each SimInfoDB row, keyed by {@link #KEY_SIMINFO_DB_ROW_PREFIX}. If {@code null},
+     * then backed up data should already be in internal storage and will be retrieved from there.
      * @param iccId of the SIM that a restore is being attempted for. If {@code null}, then try to
      * restore for all simInfo entries in SimInfoDB
      *
@@ -3763,20 +3914,81 @@ public class TelephonyProvider extends ContentProvider
      */
     private boolean restoreSimSpecificSettings(@Nullable Bundle bundle, @Nullable String iccId) {
         int restoreCase = TelephonyProtoEnums.SIM_RESTORE_CASE_UNDEFINED_USE_CASE;
+        PersistableBundle persistableBundle = null;
         if (bundle != null) {
             restoreCase = TelephonyProtoEnums.SIM_RESTORE_CASE_SUW;
-            if (!writeSimSettingsToInternalStorage(
-                    bundle.getByteArray(SubscriptionManager.KEY_SIM_SPECIFIC_SETTINGS_DATA))) {
+            byte[] data = bundle.getByteArray(SubscriptionManager.KEY_SIM_SPECIFIC_SETTINGS_DATA);
+            if (Flags.writeSimAsync()) {
+                // Handle backup data by either caching it for merging or writing to storage.
+                persistableBundle = dataToPersistableBundle(data);
+            } else if (!writeSimSettingsToInternalStorage(data)) {
                 return false;
             }
-        } else if (iccId != null){
+        } else if (iccId != null) {
             restoreCase = TelephonyProtoEnums.SIM_RESTORE_CASE_SIM_INSERTED;
         }
-        return mergeBackedUpDataToSimInfoDb(restoreCase, iccId);
+        return mergeBackedUpDataToSimInfoDb(restoreCase, iccId, persistableBundle);
+    }
+
+    @GuardedBy("mSimSettingsFileLock")
+    private PersistableBundle readSimSettingsLocked() throws IOException {
+        File file = new File(getContext().getFilesDir(), BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE);
+        if (file.exists()) {
+            AtomicFile atomicFile = new AtomicFile(file);
+            try (FileInputStream fis = atomicFile.openRead()) {
+                PersistableBundle bundle = PersistableBundle.readFromStream(fis);
+                return bundle;
+            }
+        }
+        return null;
+    }
+
+    @GuardedBy("mSimSettingsFileLock")
+    private boolean writeSimSettingsLocked(byte[] data) {
+        AtomicFile atomicFile = new AtomicFile(
+                new File(getContext().getFilesDir(), BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE));
+        FileOutputStream fos = null;
+        try {
+            fos = atomicFile.startWrite();
+            fos.write(data);
+            atomicFile.finishWrite(fos);
+            return true;
+        } catch (IOException e) {
+            if (fos != null) {
+                atomicFile.failWrite(fos);
+            }
+            loge("Not able to create internal file with per-sim configs. Failed with error "
+                    + e);
+            return false;
+        }
+    }
+
+    /**
+     * Asynchronously writes the SIM-specific settings data to internal storage.
+     * This operation is performed on a background thread to avoid blocking the caller.
+     *
+     * @param data The byte array representing the SIM-specific settings to be backed up.
+     */
+    @VisibleForTesting
+    void writeSimSettingsToInternalStorageAsync(byte[] data) {
+        Handler handler = getBackupHandler();
+        if (handler != null) {
+            if (!handler.post(() -> {
+                writeSimSettingsToInternalStorage(data);
+            })) {
+                loge("writeSimSettingsToInternalStorageAsync: Failed to post task");
+            }
+        }
     }
 
     @VisibleForTesting
     boolean writeSimSettingsToInternalStorage(byte[] data) {
+        if (Flags.writeSimAsync()) {
+            synchronized (mSimSettingsFileLock) {
+                return writeSimSettingsLocked(data);
+            }
+        }
+
         AtomicFile atomicFile = new AtomicFile(
                 new File(getContext().getFilesDir(), BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE));
         FileOutputStream fos = null;
@@ -3804,25 +4016,46 @@ public class TelephonyProvider extends ContentProvider
      * frameworks/proto_logging/stats/enums/telephony/enums.proto
      * @param iccId of the SIM that a restore is being attempted for. If {@code null}, then try to
      * restore for all simInfo entries in SimInfoDB
+     * @param cachedBundle The cached bundle to use for restore, if available.
      *
      * @return {@code true} if the restoration changed the subscription database.
      */
-    private boolean mergeBackedUpDataToSimInfoDb(int restoreCase, @Nullable String iccId) {
-        // Get data stored in internal file
-        File file = new File(getContext().getFilesDir(), BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE);
-        if (!file.exists()) {
-            loge("internal sim-specific settings backup data file does not exist. "
-                + "Aborting restore");
-            return false;
+    private boolean mergeBackedUpDataToSimInfoDb(int restoreCase, @Nullable String iccId,
+            @Nullable PersistableBundle cachedBundle) {
+        PersistableBundle bundle = null;
+
+        if (Flags.writeSimAsync()) {
+            if (cachedBundle != null) {
+                log("mergeBackedUpDataToSimInfoDb: using in-memory cachedBundle");
+                bundle = cachedBundle;
+            } else {
+                synchronized (mSimSettingsFileLock) {
+                    try {
+                        log("mergeBackedUpDataToSimInfoDb: reading from internal storage");
+                        bundle = readSimSettingsLocked();
+                    } catch (IOException e) {
+                        loge("Failed to convert backed up per-sim configs to bundle. "
+                                + "Failed with error " + e);
+                        bundle = new PersistableBundle();
+                    }
+                }
+            }
+        } else {
+            File file = new File(getContext().getFilesDir(), BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE);
+            if (file.exists()) {
+                AtomicFile atomicFile = new AtomicFile(file);
+                try (FileInputStream fis = atomicFile.openRead()) {
+                    bundle = PersistableBundle.readFromStream(fis);
+                } catch (IOException e) {
+                    loge("Failed to convert backed up per-sim configs to bundle. "
+                            + "Failed with error " + e);
+                }
+            }
         }
 
-        AtomicFile atomicFile = new AtomicFile(file);
-        PersistableBundle bundle = null;
-        try (FileInputStream fis = atomicFile.openRead()) {
-            bundle = PersistableBundle.readFromStream(fis);
-        } catch (IOException e) {
-            loge("Failed to convert backed up per-sim configs to bundle. Stopping restore. "
-                + "Failed with error " + e);
+        if (bundle == null) {
+            loge("internal sim-specific settings backup data file does not exist. "
+                    + "Aborting restore");
             return false;
         }
 
@@ -3847,6 +4080,7 @@ public class TelephonyProvider extends ContentProvider
                 ORDER_BY_SUB_ID)) {
             return findAndRestoreAllMatches(bundle.deepCopy(), cursor, restoreCase);
         }
+
     }
 
     /**
@@ -3998,11 +4232,17 @@ public class TelephonyProvider extends ContentProvider
                 previouslyRestoredSubIdsList.stream().mapToInt(i -> i).toArray());
         try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
             backedUpDataBundle.writeToStream(outputStream);
-            writeSimSettingsToInternalStorage(outputStream.toByteArray());
+            if (Flags.writeSimAsync()) {
+                // Persist the updated list of restored subscriptions to internal storage.
+                writeSimSettingsToInternalStorageAsync(outputStream.toByteArray());
+            } else {
+                writeSimSettingsToInternalStorage(outputStream.toByteArray());
+            }
         } catch (IOException e) {
             loge("Not able to convert SimInfoDB to byte array. Not storing which subIds were "
                     + "restored");
         }
+        log("mergeBackedUpDataToSimInfoDb: restoration complete. changed=" + changed);
         return changed;
     }
 
@@ -4108,7 +4348,7 @@ public class TelephonyProvider extends ContentProvider
                 PersistableBundle backedUpSimInfoEntry, int backupDataFormatVersion,
                 String isoCountryCodeFromDb, String allowedNetworkTypesForReasonsFromDb,
                 List<String> wfcRestoreBlockedCountries) {
-            if (DATABASE_VERSION != 74 << 16) {
+            if (DATABASE_VERSION != 78 << 16) {
                 throw new AssertionError("The database schema has been updated which might make "
                     + "the format of #BACKED_UP_SIM_SPECIFIC_SETTINGS_FILE outdated. Make sure to "
                     + "1) review whether any of the columns in #SIM_INFO_COLUMNS_TO_BACKUP have "
@@ -4933,6 +5173,7 @@ public class TelephonyProvider extends ContentProvider
     }
 
     private synchronized Uri insertSynchronized(Uri url, ContentValues initialValues) {
+        if (DBG) log("insertSynchronized: url=" + url);
         Pair<Uri, Boolean> rowAndNotify = insertSingleRow(url, initialValues);
         if (rowAndNotify.second) {
             getContext().getContentResolver().notifyChange(CONTENT_URI, null,
@@ -5705,13 +5946,13 @@ public class TelephonyProvider extends ContentProvider
                 Context.MODE_PRIVATE);
         SharedPreferences.Editor editorApnId = spApnId.edit();
         editorApnId.clear();
-        editorApnId.apply();
+        editorApnId.commit();
 
         SharedPreferences spApn = getContext().getSharedPreferences(PREF_FILE_FULL_APN,
                 Context.MODE_PRIVATE);
         SharedPreferences.Editor editorApn = spApn.edit();
         editorApn.clear();
-        editorApn.apply();
+        editorApn.commit();
 
         if (apnSourceServiceExists(getContext())) {
             restoreApnsWithService(subId);
@@ -6122,6 +6363,33 @@ public class TelephonyProvider extends ContentProvider
                     Telephony.SimInfo.COLUMN_UNIQUE_KEY_SUBSCRIPTION_ID + "=?",
                     new String[]{subId});
         }
+    }
+
+    /**
+     * Checks if a column exists in the given table.
+     * @param db The database.
+     * @param tableName The name of the table.
+     * @param columnName The name of the column.
+     * @return {@code true} if the column exists, {@code false} otherwise.
+     */
+    private boolean columnExists(SQLiteDatabase db, String tableName, String columnName) {
+        Cursor cursor = null;
+        try {
+            // Query with a limit of 0 to avoid reading data; we only need the schema.
+            cursor = db.query(tableName, null, null, null, null, null, null, "0");
+            if (cursor != null) {
+                return cursor.getColumnIndex(columnName) != -1;
+            }
+        } catch (Exception e) {
+            log("Failed to check if column '" + columnName + "' exists in table '"
+                    + tableName + "': " + e);
+            return false;
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return false;
     }
 
     /**

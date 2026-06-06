@@ -16,14 +16,18 @@
 
 package com.android.providers.telephony;
 
+import static com.android.compatibility.common.util.SystemUtil.eventually;
+
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 import android.app.AppOpsManager;
+import android.app.admin.DevicePolicyManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -41,11 +45,16 @@ import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
 import android.test.mock.MockContentResolver;
 import android.util.Log;
+import android.view.textclassifier.TextClassificationManager;
+import android.platform.test.annotations.EnableFlags;
+import android.os.Process;
 
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.filters.SmallTest;
 
+import com.android.internal.telephony.flags.Flags;
 import com.android.internal.telephony.ISms;
+import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 
 import junit.framework.TestCase;
 
@@ -56,6 +65,7 @@ import org.mockito.MockitoAnnotations;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Tests for testing CRUD operations of SmsProvider.
@@ -78,6 +88,7 @@ public class SmsProviderTest extends TestCase {
     @Mock private PackageManager mPackageManager;
     @Mock private Resources mMockResources;
     @Mock private SubscriptionManager mSubscriptionManager;
+    @Mock private ReadRestrictionStatsLogger mReadRestrictionStatsLogger;
 
     private int notifyChangeCount;
 
@@ -110,6 +121,8 @@ public class SmsProviderTest extends TestCase {
                 .thenReturn(mock(AppOpsManager.class));
         when(mContext.getSystemService(eq(Context.TELEPHONY_SERVICE)))
                 .thenReturn(mock(TelephonyManager.class));
+        when(mContext.getSystemService(eq(Context.DEVICE_POLICY_SERVICE)))
+                .thenReturn(mock(DevicePolicyManager.class));
 
         when(mContext.checkCallingOrSelfPermission(anyString()))
                 .thenReturn(PackageManager.PERMISSION_GRANTED);
@@ -144,6 +157,10 @@ public class SmsProviderTest extends TestCase {
         mSmsProviderTestable.attachInfoForTesting(mContext, providerInfo);
         Log.d(TAG, "MockContextWithProvider: smsProvider.getContext(): "
                 + mSmsProviderTestable.getContext());
+
+        mSmsProviderTestable.mTextClassifier = mContext.getSystemService(
+                        TextClassificationManager.class).getTextClassifier();
+        ReadRestrictionStatsLogger.setInstance(mReadRestrictionStatsLogger);
 
         // Add given SmsProvider to mResolver with authority="sms" so that
         // mResolver can send queries to mSmsProvider
@@ -200,6 +217,46 @@ public class SmsProviderTest extends TestCase {
         Log.d(TAG, "testInsertAttachmentTable Inserting contentValues: " + values);
         assertEquals(Uri.parse("content://sms/attachments/1"),
                 mContentResolver.insert(Uri.parse("content://sms/attachments"), values));
+    }
+
+    @Test
+    @SmallTest
+    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
+    public void testInsert_logsReadRestrictionStats() {
+        // insert test contentValues
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "12345");
+        values.put(Telephony.Sms.BODY, "test");
+        values.put(Telephony.ReadRestriction.RESTRICTED, true);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+
+        mContentResolver.insert(Uri.parse("content://sms"), values);
+
+        verify(mReadRestrictionStatsLogger)
+                .onMessageInserted(
+                ReadRestrictionStatsLogger.ContentProvider.SMS, Process.myUid(), true);
+    }
+
+    @Test
+    @SmallTest
+    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
+    public void testUpdate_downgradeToUnrestricted_logsReadRestrictionStats() {
+        // insert test contentValues
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "12345");
+        values.put(Telephony.Sms.BODY, "test");
+        values.put(Telephony.ReadRestriction.RESTRICTED, true);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+
+        Uri messageUri = mContentResolver.insert(Uri.parse("content://sms"), values);
+
+        final ContentValues updateValues = new ContentValues();
+        updateValues.put(Telephony.ReadRestriction.RESTRICTED, false);
+        mContentResolver.update(messageUri, updateValues, null, null);
+
+        verify(mReadRestrictionStatsLogger)
+                .onMessageUnrestricted(
+                ReadRestrictionStatsLogger.ContentProvider.SMS, Process.myUid());
     }
 
     @Test
@@ -285,6 +342,44 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
+    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
+    public void testQuery_triesToReadAllMessages_logsReadRestrictionStats() {
+                final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "12345");
+        values.put(Telephony.Sms.BODY, "test");
+        values.put(Telephony.ReadRestriction.RESTRICTED, true);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+
+        Uri uri = mContentResolver.insert(Uri.parse("content://sms"), values);
+
+        SQLiteDatabase db = mSmsProviderTestable.mCeOpenHelper.getWritableDatabase();
+        try {
+            db.execSQL(
+                    "CREATE VIEW IF NOT EXISTS sms_restricted AS SELECT _id, thread_id, address, "
+                            + "person, date, date_sent, protocol, read, status, type, "
+                            + "reply_path_present, subject, body, service_center, locked, sub_id,"
+                            + " error_code, creator, seen, read_restriction"
+                            + " FROM sms WHERE (type=1 OR type=2)");
+
+            // Query directly from the database to avoid restricted view issues in tests
+            try (Cursor cursor = mSmsProviderTestable.query(Telephony.Sms.CONTENT_URI, null, null,
+                    null, null)) {
+                assertTrue(cursor.moveToFirst());
+            }
+            verify(mReadRestrictionStatsLogger)
+                    .onRestrictedMessagesQueried(
+                    ReadRestrictionStatsLogger.ContentProvider.SMS, Process.myUid(), true);
+        } finally {
+            try {
+                db.execSQL("DROP VIEW IF EXISTS sms_restricted");
+            } catch (Exception e) {
+                Log.e(TAG, "Failed to drop sms_restricted view after test.", e);
+            }
+        }
+    }
+
+    @Test
+    @SmallTest
     public void testQuery_withMaliciousClosingParenthesis_returnsNull() {
         Uri testUri = Telephony.Sms.CONTENT_URI;
         String[] projection = new String[]{Telephony.Sms._ID};
@@ -315,7 +410,8 @@ public class SmsProviderTest extends TestCase {
                     "CREATE VIEW IF NOT EXISTS sms_restricted AS SELECT _id, thread_id, address, "
                             + "person, date, date_sent, protocol, read, status, type, "
                             + "reply_path_present, subject, body, service_center, locked, sub_id,"
-                            + " error_code, creator, seen FROM sms WHERE (type=1 OR type=2)");
+                            + " error_code, creator, seen, read_restriction"
+                            + " FROM sms WHERE (type=1 OR type=2)");
 
             for (String selection : normalSelections) {
                 Cursor cursor = null;
@@ -346,6 +442,102 @@ public class SmsProviderTest extends TestCase {
                 Log.e(TAG, "Failed to drop sms_restricted view after test.", e);
             }
         }
+    }
+
+    @Test
+    @SmallTest
+    public void testOtpUpdate_whenDbLocked_retries() {
+        try {
+            mSmsProviderTestable.mLockedExceptionCountToSimulate = 1;
+            mSmsProviderTestable.mUpdateCallCount = 0;
+            mSmsProviderTestable.scheduleOtpCheck(Uri.parse("content://sms/1"),
+                    "Your OTP code is 123456");
+            eventually(() ->
+                    assertEquals(2, mSmsProviderTestable.mUpdateCallCount)
+            );
+        } finally {
+            mSmsProviderTestable.mLockedExceptionCountToSimulate = 0;
+        }
+    }
+
+    @Test
+    @SmallTest
+    public void testOtpUpdate_whenRetryLimitExceeded_stopsGracefully() {
+        try {
+            mSmsProviderTestable.mLockedExceptionCountToSimulate =
+                    SmsProvider.MAX_DB_UPDATE_ATTEMPTS + 1;
+            mSmsProviderTestable.mUpdateCallCount = 0;
+            mSmsProviderTestable.scheduleOtpCheck(Uri.parse("content://sms/1"),
+                    "Your OTP code is 123456");
+            eventually(() ->
+                    assertEquals(SmsProvider.MAX_DB_UPDATE_ATTEMPTS,
+                            mSmsProviderTestable.mUpdateCallCount)
+            );
+        } finally {
+            mSmsProviderTestable.mLockedExceptionCountToSimulate = 0;
+        }
+    }
+
+    @Test
+    @SmallTest
+    public void testInsertOldOtp_skipsClassification() {
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "12345");
+        values.put(Telephony.Sms.BODY, "Your OTP code is 123456");
+        // 4 hours ago
+        long oldDate = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(4);
+        values.put(Telephony.Sms.DATE, oldDate);
+        values.put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+
+        Uri uri = mContentResolver.insert(Uri.parse("content://sms"), values);
+        assertNotNull(uri);
+
+        // Query directly from the database to avoid restricted view issues in tests
+        try (Cursor cursor = mSmsProviderTestable.mCeOpenHelper.getReadableDatabase().query(
+                "sms", new String[]{Telephony.Sms.CONTAINS_OTP},
+                "_id=?", new String[]{uri.getLastPathSegment()}, null, null, null)) {
+            assertTrue(cursor.moveToFirst());
+            assertEquals(Telephony.Sms.OTP_TYPE_NONE, cursor.getInt(0));
+        }
+    }
+
+    @Test
+    @SmallTest
+    public void testInsertRecentOtp_triggersClassification() {
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "12345");
+        values.put(Telephony.Sms.BODY, "Your OTP code is 123456");
+        // 1 hour ago
+        long recentDate = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1);
+        values.put(Telephony.Sms.DATE, recentDate);
+        values.put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+
+        Uri uri = mContentResolver.insert(Uri.parse("content://sms"), values);
+        assertNotNull(uri);
+
+        // Query directly from the database to avoid restricted view issues in tests
+        try (Cursor cursor = mSmsProviderTestable.mCeOpenHelper.getReadableDatabase().query(
+                "sms", new String[]{Telephony.Sms.CONTAINS_OTP},
+                "_id=?", new String[]{uri.getLastPathSegment()}, null, null, null)) {
+            assertTrue(cursor.moveToFirst());
+            // Should be PENDING initially
+            assertEquals(Telephony.Sms.OTP_TYPE_PENDING, cursor.getInt(0));
+        }
+
+        // Wait for classification to finish to avoid IllegalStateException in tearDown
+        eventually(() -> {
+            try (Cursor c = mSmsProviderTestable.mCeOpenHelper.getReadableDatabase().query(
+                    "sms", new String[]{Telephony.Sms.CONTAINS_OTP},
+                    "_id=?", new String[]{uri.getLastPathSegment()}, null, null, null)) {
+                assertTrue(c.moveToFirst());
+                int containsOtp = c.getInt(0);
+                assertTrue("OTP classification should no longer be PENDING. Current value: "
+                                + containsOtp,
+                        containsOtp != Telephony.Sms.OTP_TYPE_PENDING);
+            }
+        });
     }
 
     private ContentValues getFakeRawValue() {
