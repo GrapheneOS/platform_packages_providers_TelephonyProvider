@@ -378,7 +378,7 @@ public class SmsProvider extends ContentProvider {
             case SMS_SENT_ID:
             case SMS_DRAFT_ID:
             case SMS_OUTBOX_ID:
-                constructQueryForAllSms(qb, smsTable, canReadRestrictedMessages);;
+                constructQueryForAllSms(qb, smsTable, canReadRestrictedMessages);
                 appendWhere(qb, "(_id = " + url.getPathSegments().get(1) + ")");
                 break;
 
@@ -398,7 +398,7 @@ public class SmsProvider extends ContentProvider {
                     return null;
                 }
 
-                qb.setTables(smsTable);
+                constructQueryForAllSms(qb, smsTable, canReadRestrictedMessages);
                 appendWhere(qb, "thread_id = " + threadID);
                 break;
 
