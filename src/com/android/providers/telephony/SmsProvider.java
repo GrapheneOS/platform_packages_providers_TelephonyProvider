@@ -16,6 +16,8 @@
 
 package com.android.providers.telephony;
 
+import static com.android.providers.telephony.ContentValuesSanitizer.normalizeKeys;
+
 import android.Manifest;
 import android.annotation.NonNull;
 import android.annotation.RequiresPermission;
@@ -862,6 +864,7 @@ public class SmsProvider extends ContentProvider {
     @Override
     public Uri insert(Uri url, ContentValues initialValues) {
         long startTime = SystemClock.elapsedRealtime();
+        initialValues = normalizeKeys(initialValues);
         Uri result = null;
         try {
             result = insertInternal(url, initialValues);
@@ -1652,6 +1655,7 @@ public class SmsProvider extends ContentProvider {
     @Override
     public int update(Uri url, ContentValues values, String where, String[] whereArgs) {
         long startTime = SystemClock.elapsedRealtime();
+        values = normalizeKeys(values);
         int result = 0;
         try {
             result = updateInternal(url, values, where, whereArgs);
