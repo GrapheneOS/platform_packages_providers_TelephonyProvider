@@ -4894,6 +4894,11 @@ public class TelephonyProvider extends ContentProvider
             qb.appendWhere(TextUtils.join(" AND ", constraints));
         }
 
+        // Only enforce APN reading compat restrictions if querying the carriers table.
+        if (CARRIERS_TABLE.equals(qb.getTables())) {
+            enforceLegacyApnReadingPermissionCompat(qb);
+        }
+
         synchronized (this) {
             SQLiteDatabase db = getReadableDatabase();
             Cursor ret = null;
@@ -4919,6 +4924,34 @@ public class TelephonyProvider extends ContentProvider
                 ret.setNotificationUri(getContext().getContentResolver(), url);
             }
             return ret;
+        }
+    }
+
+    private static final Map<String, String> sLegacyProjectionMap;
+    static {
+        sLegacyProjectionMap = new HashMap<>();
+        String[] columns = new String[] {
+                _ID, NAME, APN, PROXY, PORT, MMSPROXY, MMSPORT, SERVER, USER,
+                PASSWORD, MMSC, TYPE, NUMERIC, MCC, MNC, AUTH_TYPE, PROTOCOL,
+                ROAMING_PROTOCOL, CARRIER_ENABLED, BEARER, BEARER_BITMASK,
+                NETWORK_TYPE_BITMASK, MVNO_TYPE, MVNO_MATCH_DATA, SUBSCRIPTION_ID,
+                PROFILE_ID, MTU, EDITED_STATUS, USER_VISIBLE, USER_EDITABLE, OWNED_BY,
+                APN_SET_ID, CARRIER_ID, SKIP_464XLAT, CURRENT, MODEM_PERSIST, MAX_CONNECTIONS,
+                WAIT_TIME_RETRY, TIME_LIMIT_FOR_MAX_CONNECTIONS, MTU_V4, MTU_V6,
+                LINGERING_NETWORK_TYPE_BITMASK, ALWAYS_ON, INFRASTRUCTURE_BITMASK,
+                ESIM_BOOTSTRAP_PROVISIONING
+        };
+        for (String col : columns) {
+            sLegacyProjectionMap.put(col, col);
+        }
+    }
+
+    private void enforceLegacyApnReadingPermissionCompat(SQLiteQueryBuilder qb) {
+        if (!isApnReadingPermissionChangeEnabled()) {
+            // Legacy apps without APN permission are restricted to whitelisted queries.
+            qb.setStrictGrammar(true);
+            qb.setStrictColumns(true);
+            qb.setProjectionMap(sLegacyProjectionMap);
         }
     }
 
@@ -5866,16 +5899,25 @@ public class TelephonyProvider extends ContentProvider
     }
 
     /**
-     * Check permission to query the database based on PlatformCompat settings -- if the compat
+     * Checks whether modern strict APN reading permission checks are enabled for the calling UID.
+     *
+     * @return true if the caller is required to hold WRITE_APN_SETTINGS or carrier privileges,
+     *         false if legacy compatibility fallback should be allowed.
+     */
+    @VisibleForTesting
+    protected boolean isApnReadingPermissionChangeEnabled() {
+        return CompatChanges.isChangeEnabled(
+                Telephony.Carriers.APN_READING_PERMISSION_CHANGE_ID,
+                Binder.getCallingUid());
+    }
+
+    /**
+     * Checks permission to query the database based on PlatformCompat settings -- if the compat
      * change is enabled, check WRITE_APN_SETTINGS or carrier privs for all queries. Otherwise,
      * use the legacy checkQueryPermission method to see if the query should be allowed.
      */
     private void checkPermissionCompat(int match, String[] projectionIn) {
-        boolean useNewBehavior = CompatChanges.isChangeEnabled(
-                Telephony.Carriers.APN_READING_PERMISSION_CHANGE_ID,
-                Binder.getCallingUid());
-
-        if (!useNewBehavior) {
+        if (!isApnReadingPermissionChangeEnabled()) {
             log("Using old permission behavior for telephony provider compat");
             checkQueryPermission(match, projectionIn);
         } else {

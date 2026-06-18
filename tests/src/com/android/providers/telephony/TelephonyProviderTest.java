@@ -48,7 +48,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.Process;
 import android.platform.test.annotations.RequiresFlagsEnabled;
@@ -2696,5 +2695,26 @@ public class TelephonyProviderTest {
 
         // The restore should return false or not crash, and log an error
         assertFalse("Restoration should fail with invalid data", result);
+    }
+
+    @Test
+    @SmallTest
+    public void testQuery_strictGrammar_blocksSubqueryInjection() {
+        setUpMockContext(true);
+        mTelephonyProviderTestable.setLegacyApnCompatOverride(true);
+        try {
+            Cursor cursor = mContentResolver.query(Carriers.CONTENT_URI,
+                    new String[]{Carriers._ID},
+                    "_id IN (SELECT _id FROM siminfo)",
+                    null,
+                    null);
+            if (cursor != null) {
+                fail("Expected subquery injection to be blocked, but got non-null Cursor");
+            }
+        } catch (IllegalArgumentException
+                | android.database.sqlite.SQLiteException
+                | SecurityException expected) {
+            // Expected behavior: strict grammar blocks SQL subquery injection
+        }
     }
 }

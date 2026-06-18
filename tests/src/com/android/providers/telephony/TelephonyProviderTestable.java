@@ -17,7 +17,6 @@ package com.android.providers.telephony;
 
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
-import android.os.Handler;
 import android.util.Log;
 
 import androidx.test.InstrumentationRegistry;
@@ -59,6 +58,20 @@ public class TelephonyProviderTestable extends TelephonyProvider {
         s_apnSourceServiceExists = false;
         if (Flags.writeSimAsync()) {
             setBackupHandler(WorkerThread.getHandler());
+        }
+        return true;
+    }
+
+    private boolean mLegacyApnCompatOverride = false;
+
+    public void setLegacyApnCompatOverride(boolean override) {
+        mLegacyApnCompatOverride = override;
+    }
+
+    @Override
+    protected boolean isApnReadingPermissionChangeEnabled() {
+        if (mLegacyApnCompatOverride) {
+            return false;
         }
         return true;
     }
