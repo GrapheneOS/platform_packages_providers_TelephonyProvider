@@ -374,4 +374,19 @@ public class MmsProviderTest extends TestCase {
 
         assertEquals(expected, actual);
     }
+
+    @Test
+    public void testQuery_withSubquery_throwsIllegalArgumentException() {
+        MmsProvider.ProviderUtilWrapper providerUtilWrapper =
+                mock(MmsProvider.ProviderUtilWrapper.class);
+        when(providerUtilWrapper.isAccessRestricted(
+                any(Context.class), anyString(), anyInt())).thenReturn(true);
+        mMmsProviderTestable.setProviderUtilWrapper(providerUtilWrapper);
+
+        Uri testUri = Telephony.Mms.CONTENT_URI;
+        String[] projection = new String[]{"(SELECT _id FROM sms) AS id"};
+
+        org.junit.Assert.assertThrows(IllegalArgumentException.class, () ->
+                mMmsProviderTestable.query(testUri, projection, null, null, null));
+    }
 }
