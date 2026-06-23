@@ -68,6 +68,12 @@ import org.mockito.junit.MockitoRule;
 
 import java.util.ArrayList;
 import java.util.List;
+import static org.junit.Assert.assertTrue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 @RunWith(JUnit4.class)
 public class MmsSmsProviderTest {
@@ -131,8 +137,8 @@ public class MmsSmsProviderTest {
         when(subscriptionInfo1.getSimSlotIndex()).thenReturn(0);
         subscriptionInfoList.add(subscriptionInfo1);
 
-        doReturn(subscriptionInfoList).when(mSubscriptionManager)
-                .getSubscriptionInfoListAssociatedWithUser(any(UserHandle.class));
+        when(mSubscriptionManager.getSubscriptionInfoListAssociatedWithUser(any(UserHandle.class)))
+                .thenAnswer(invocation -> new ArrayList<>(subscriptionInfoList));
         doReturn(true).when(mSubscriptionManager).isSubscriptionAssociatedWithUser(anyInt(),
                 any(UserHandle.class));
         // --- End: Added SubscriptionManager mocks ---
@@ -334,6 +340,70 @@ public class MmsSmsProviderTest {
                     cursor.close();
                 }
             }
+        }
+    }
+
+    @Test
+    public void testGetThreadId() {
+        Uri uri = Uri.parse("content://mms-sms/threadID")
+                .buildUpon()
+                .appendQueryParameter("recipient", "12345")
+                .build();
+        Cursor cursor = mMmsSmsProvider.query(uri, null, null, null, null);
+        assertNotNull(cursor);
+        try {
+            assertEquals(1, cursor.getCount());
+            if (cursor.moveToFirst()) {
+                long threadId = cursor.getLong(0);
+                assertTrue(threadId > 0L);
+            }
+        } finally {
+            cursor.close();
+        }
+    }
+
+    @Test
+    public void testGetThreadIdConcurrently() throws Exception {
+        int threadCount = 10;
+        int iterations = 100;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch latch = new CountDownLatch(1);
+        List<Future<Long>> futures = new ArrayList<>();
+
+        String address = "123456";
+        Uri uri = Uri.parse("content://mms-sms/threadID")
+                .buildUpon()
+                .appendQueryParameter("recipient", address)
+                .build();
+
+        for (int i = 0; i < threadCount; i++) {
+            futures.add(executor.submit(() -> {
+                latch.await();
+                long threadId = -1;
+                for (int j = 0; j < iterations; j++) {
+                    Cursor cursor = mMmsSmsProvider.query(uri, null, null, null, null);
+                    if (cursor != null) {
+                        try {
+                            if (cursor.moveToFirst()) {
+                                threadId = cursor.getLong(0);
+                            }
+                        } finally {
+                            cursor.close();
+                        }
+                    }
+                }
+                return threadId;
+            }));
+        }
+
+        latch.countDown(); // Start all threads at once
+        executor.shutdown();
+        executor.awaitTermination(10, TimeUnit.SECONDS);
+
+        long expectedThreadId = futures.get(0).get();
+        assertTrue(expectedThreadId > 0L);
+        for (Future<Long> future : futures) {
+            assertEquals(expectedThreadId, (long) future.get());
         }
     }
 
