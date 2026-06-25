@@ -2701,20 +2701,49 @@ public class TelephonyProviderTest {
     @SmallTest
     public void testQuery_strictGrammar_blocksSubqueryInjection() {
         setUpMockContext(true);
+        mTelephonyProviderTestable.fakeCallingUid(Process.FIRST_APPLICATION_UID);
         mTelephonyProviderTestable.setLegacyApnCompatOverride(true);
-        try {
-            Cursor cursor = mContentResolver.query(Carriers.CONTENT_URI,
-                    new String[]{Carriers._ID},
-                    "_id IN (SELECT _id FROM siminfo)",
-                    null,
-                    null);
-            if (cursor != null) {
-                fail("Expected subquery injection to be blocked, but got non-null Cursor");
-            }
-        } catch (IllegalArgumentException
-                | android.database.sqlite.SQLiteException
-                | SecurityException expected) {
-            // Expected behavior: strict grammar blocks SQL subquery injection
-        }
+
+        // Baseline: Verify valid query succeeds
+        Cursor validCursor = mContentResolver.query(Carriers.CONTENT_URI,
+                new String[]{Carriers._ID},
+                null,
+                null,
+                null);
+        assertNotNull("Baseline query failed", validCursor);
+        validCursor.close();
+
+        // Test: Verify invalid query is blocked (returns null)
+        Cursor cursor = mContentResolver.query(Carriers.CONTENT_URI,
+                new String[]{Carriers._ID},
+                "_id IN (SELECT _id FROM siminfo)",
+                null,
+                null);
+        assertNull("Expected subquery injection to be blocked", cursor);
+    }
+
+    @Test
+    @SmallTest
+    public void testQuery_strictGrammar_blocksSubqueryInjectionInSort() {
+        setUpMockContext(true);
+        mTelephonyProviderTestable.fakeCallingUid(Process.FIRST_APPLICATION_UID);
+        mTelephonyProviderTestable.setLegacyApnCompatOverride(true);
+
+        // Baseline: Verify valid query succeeds
+        Cursor validCursor = mContentResolver.query(Carriers.CONTENT_URI,
+                new String[]{Carriers._ID},
+                null,
+                null,
+                "_id ASC");
+        assertNotNull("Baseline query failed", validCursor);
+        validCursor.close();
+
+        // Test: Verify invalid query is blocked (returns null)
+        Cursor cursor = mContentResolver.query(Carriers.CONTENT_URI,
+                new String[]{Carriers._ID},
+                null,
+                null,
+                "_id LIMIT (CASE WHEN (SELECT 1 FROM siminfo LIMIT 1) THEN 1 ELSE 0 END)");
+        assertNull("Expected subquery injection in sort to be blocked", cursor);
     }
 }

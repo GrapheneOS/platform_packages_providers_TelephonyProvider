@@ -3835,6 +3835,31 @@ public class TelephonyProvider extends ContentProvider
                 || UserHandle.isSameApp(callingUid, Process.ROOT_UID);
     }
 
+    boolean isCallingFromSystemApp() {
+        try {
+            String callingPackage = getCallingPackage();
+            if (TextUtils.isEmpty(callingPackage)) {
+                return false;
+            }
+            Context context = getContext();
+            if (context != null) {
+                PackageManager pm = context.getPackageManager();
+                if (pm != null) {
+                    android.content.pm.ApplicationInfo appInfo =
+                            pm.getApplicationInfo(callingPackage, 0);
+                    if (appInfo != null) {
+                        return (appInfo.flags
+                                & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // Can happen in tests or boot due to missing/mocked services
+            log("isCallingFromSystemApp: exception " + e);
+        }
+        return false;
+    }
+
     void ensureCallingFromSystemOrPhoneUid(String message) {
         if (!isCallingFromSystemOrPhoneUid()) {
             throw new SecurityException(message);
@@ -4692,10 +4717,23 @@ public class TelephonyProvider extends ContentProvider
      */
     private Cursor queryInternal(Uri url, String[] projectionIn, String selection,
             String[] selectionArgs, String sort) {
+        boolean isCallingFromSystemOrPhone = isCallingFromSystemOrPhoneUid()
+                || isCallingFromSystemApp();
+        if (!isCallingFromSystemOrPhone) {
+            try {
+                SqlQueryChecker.checkQueryParametersForSubqueries(projectionIn, selection, sort);
+            } catch (IllegalArgumentException e) {
+                loge("Query rejected: " + e.getMessage());
+                return null;
+            }
+        }
         int subId = mDefaultSubId;
         String subIdString;
         SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
         qb.setStrict(true); // a little protection from injection attacks
+        if (isCallingFromSystemOrPhone) {
+            qb.setStrictGrammar(true);
+        }
         qb.setTables(CARRIERS_TABLE);
 
         List<String> constraints = new ArrayList<String>();
@@ -4917,7 +4955,7 @@ public class TelephonyProvider extends ContentProvider
                     if (VDBG) log("query: selection modified to " + selection);
                 }
                 ret = qb.query(db, projectionIn, selection, selectionArgs, null, null, sort);
-            } catch (SQLException e) {
+            } catch (SQLException | IllegalArgumentException e) {
                 loge("got exception when querying: " + e);
             }
             if (ret != null) {
@@ -5028,7 +5066,12 @@ public class TelephonyProvider extends ContentProvider
         qb.appendWhereStandalone(NUMERIC + " = '" + mccmnc + "' OR " +
                 CARRIER_ID + " = '" + carrierId + "'");
 
-        ret = qb.query(db, null, selection, selectionArgs, null, null, sort);
+        try {
+            ret = qb.query(db, null, selection, selectionArgs, null, null, sort);
+        } catch (SQLException | IllegalArgumentException e) {
+            loge("getSubscriptionMatchingAPNList: got exception when querying: " + e);
+            return null;
+        }
         if (ret == null) {
             loge("subId:" + subId + " query current APN but cursor is null.");
             return null;
