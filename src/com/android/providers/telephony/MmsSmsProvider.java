@@ -1111,8 +1111,20 @@ public class MmsSmsProvider extends ContentProvider {
         String[] selectionArgs = new String[] { recipientIds };
 
         SQLiteDatabase db = mOpenHelper.getReadableDatabase();
+        // First try to read the thread ID without acquiring a write lock (transaction).
+        // This is a fast-path optimization for the common case where the thread already exists.
+        Cursor cursor = getThreads(db, recipientIds, canReadRestrictedMessages);
+        if (cursor != null && cursor.getCount() > 0) {
+            Log.d(LOG_TAG, "getThreadId: Found existing thread without transaction lock");
+            return cursor;
+        }
+        if (cursor != null) {
+            Log.d(LOG_TAG, "getThreadId: Closing empty cursor from unlocked read");
+            cursor.close();
+        }
+        Log.d(LOG_TAG, "getThreadId: Thread not found, starting transaction");
         db.beginTransaction();
-        Cursor cursor = null;
+        cursor = null;
         try {
             // Find the thread with the given recipients
             cursor = getThreads(db, recipientIds, canReadRestrictedMessages);
