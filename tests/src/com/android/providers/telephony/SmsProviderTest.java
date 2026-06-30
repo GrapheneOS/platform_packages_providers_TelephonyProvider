@@ -26,6 +26,9 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 
+import android.content.ContentProvider;
+import android.database.MatrixCursor;
+import android.provider.Contacts;
 import android.app.AppOpsManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.ContentValues;
@@ -553,5 +556,79 @@ public class SmsProviderTest extends TestCase {
         values.put("message_body", mFakeMessageBody);
 
         return values;
+    }
+
+    @Test
+    @SmallTest
+    public void testInsertInboxSmsQueriesContactsAndPopulatesPerson() {
+        final String address = "+14255550251";
+        final long expectedPersonId = 123L;
+
+        ContentProvider fakeContactsProvider = new ContentProvider() {
+            @Override
+            public boolean onCreate() { return true; }
+
+            @Override
+            public Cursor query(Uri uri, String[] projection, String selection,
+                    String[] selectionArgs, String sortOrder) {
+                String filterUri = Contacts.Phones.CONTENT_FILTER_URL
+                        .toString();
+                if (uri.toString().startsWith(filterUri)) {
+                    String queryAddress = uri.getLastPathSegment();
+                    if (address.equals(queryAddress)) {
+                        String[] cols = projection != null ? projection
+                                : new String[] {Contacts.Phones.PERSON_ID};
+                        MatrixCursor cursor = new MatrixCursor(cols);
+                        cursor.addRow(new Object[] {expectedPersonId});
+                        return cursor;
+                    }
+                }
+                return null;
+            }
+            @Override
+            public String getType(Uri uri) { return null; }
+            @Override
+            public Uri insert(Uri uri, ContentValues values) { return null; }
+            @Override
+            public int delete(Uri uri, String selection, String[] selectionArgs) {
+                return 0;
+            }
+            @Override
+            public int update(Uri uri, ContentValues values, String selection,
+                    String[] selectionArgs) {
+                return 0;
+            }
+        };
+
+        // Initialize the fake provider with a context to avoid NPE in validateIncomingUri
+        ProviderInfo info = new ProviderInfo();
+        info.authority = Contacts.AUTHORITY;
+        fakeContactsProvider.attachInfo(mContext, info);
+
+        mContentResolver.addProvider(Contacts.AUTHORITY, fakeContactsProvider);
+
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, address);
+        values.put(Telephony.Sms.BODY, "test inbox");
+        values.put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX);
+        values.put(Telephony.Sms.THREAD_ID, 1L); // Bypass thread ID allocation
+
+        Uri uri = mContentResolver.insert(Telephony.Sms.CONTENT_URI, values);
+        assertNotNull(uri);
+
+        // Query the database to verify the person column is populated
+        Cursor cursor = mContentResolver.query(
+                uri,
+                new String[] {Telephony.Sms.PERSON},
+                /* selection= */ null,
+                /* selectionArgs= */ null,
+                /* sortOrder= */ null);
+        assertNotNull(cursor);
+        try {
+            assertTrue(cursor.moveToFirst());
+            assertEquals(expectedPersonId, cursor.getLong(0));
+        } finally {
+            cursor.close();
+        }
     }
 }
