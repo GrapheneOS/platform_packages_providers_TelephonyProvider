@@ -94,6 +94,8 @@ public class SmsProviderTestable extends SmsProvider {
             db.execSQL(MmsSmsDatabaseHelper.CREATE_SMS_TABLE_STRING);
             db.execSQL(MmsSmsDatabaseHelper.CREATE_RAW_TABLE_STRING);
             db.execSQL(MmsSmsDatabaseHelper.CREATE_ATTACHMENTS_TABLE_STRING);
+            db.execSQL("CREATE VIEW " + SmsProvider.VIEW_SMS_RESTRICTED + " AS SELECT * FROM sms"
+                    + " WHERE type=1 OR type=2;");
         }
 
         @Override
