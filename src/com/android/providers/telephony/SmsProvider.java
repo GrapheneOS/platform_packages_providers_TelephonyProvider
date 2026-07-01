@@ -62,11 +62,12 @@ import android.util.Log;
 import android.view.textclassifier.TextClassificationManager;
 import android.view.textclassifier.TextClassifier;
 import android.view.textclassifier.TextLinks;
+
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.telephony.SmsApplication;
 import com.android.internal.telephony.TelephonyPermissions;
-import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 import com.android.internal.telephony.flags.Flags;
+import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 import com.android.internal.telephony.util.TelephonyUtils;
 
 import java.util.ArrayList;
@@ -282,11 +283,13 @@ public class SmsProvider extends ContentProvider {
         // caller's identity. Only system, phone or the default sms app can have full access
         // of sms data. For other apps, we present a restricted view which only contains sent
         // or received messages.
-        final boolean accessRestricted =  ProviderUtil.isAccessRestricted(
+        // Check if the caller is a non-privileged app (not system/phone, and not default SMS app)
+        // which has restricted access to the SMS provider.
+        final boolean isNonPrivilegedApp = ProviderUtil.isAccessRestricted(
                 getContext(), getCallingPackage(), callingUid);
-        final String smsTable = getSmsTable(accessRestricted);
+        final String smsTable = getSmsTable(isNonPrivilegedApp);
         SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
-        if (accessRestricted) {
+        if (isNonPrivilegedApp) {
             // Enable strict mode to validate columns against projection map and prevent SQL
             // injection in WHERE clauses.
             qb.setStrict(true);
@@ -296,7 +299,7 @@ public class SmsProvider extends ContentProvider {
         }
 
         // If access is restricted, we don't allow subqueries in the query.
-        if (accessRestricted) {
+        if (isNonPrivilegedApp) {
             try {
                 SqlQueryChecker.checkQueryParametersForSubqueries(projectionIn, selection, sort);
             } catch (IllegalArgumentException e) {
@@ -533,7 +536,7 @@ public class SmsProvider extends ContentProvider {
             // Filter SMS based on subId and emergency numbers.
             selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(),
                     callerUserHandle, getFirstTableName(qb));
-            if (hasCalling() && qb.getTables().equals(smsTable)) {
+            if (!isNonPrivilegedApp && hasCalling() && qb.getTables().equals(smsTable)) {
                 selectionByEmergencyNumbers = ProviderUtil
                         .getSelectionByEmergencyNumbers(getContext());
             }
@@ -1413,6 +1416,11 @@ public class SmsProvider extends ContentProvider {
     public int deleteInternal(Uri url, String where, String[] whereArgs) {
         final UserHandle callerUserHandle = Binder.getCallingUserHandle();
         final int callerUid = Binder.getCallingUid();
+        final String callingPackage = getCallingPackage();
+        // Check if the caller is a non-privileged app (not system/phone, and not default SMS app)
+        // which has restricted access to the SMS provider.
+        final boolean isNonPrivilegedApp = ProviderUtil.isAccessRestricted(
+                getContext(), callingPackage, callerUid);
         final long token = Binder.clearCallingIdentity();
 
         String selectionBySubIds = null;
@@ -1421,7 +1429,7 @@ public class SmsProvider extends ContentProvider {
             // Filter SMS based on subId and emergency numbers.
             selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(),
                     callerUserHandle, TABLE_SMS);
-            if (hasCalling()) {
+            if (!isNonPrivilegedApp && hasCalling()) {
                 selectionByEmergencyNumbers = ProviderUtil
                         .getSelectionByEmergencyNumbers(getContext());
             }
@@ -1783,6 +1791,10 @@ public class SmsProvider extends ContentProvider {
             ReadRestriction.setReadRestrictionValueOnUpdate(values, canWriteRestrictedMessages);
         }
 
+        // Check if the caller is a non-privileged app (not system/phone, and not default SMS app)
+        // which has restricted access to the SMS provider.
+        final boolean isNonPrivilegedApp = ProviderUtil.isAccessRestricted(
+                getContext(), callerPkg, callerUid);
         final long token = Binder.clearCallingIdentity();
         String selectionBySubIds = null;
         String selectionByEmergencyNumbers = null;
@@ -1790,7 +1802,7 @@ public class SmsProvider extends ContentProvider {
             // Filter SMS based on subId and emergency numbers.
             selectionBySubIds = ProviderUtil.getSelectionBySubIds(getContext(),
                     callerUserHandle, table);
-            if (table.equals(TABLE_SMS)) {
+            if (!isNonPrivilegedApp && table.equals(TABLE_SMS)) {
                 selectionByEmergencyNumbers = ProviderUtil
                         .getSelectionByEmergencyNumbers(getContext());
             }
