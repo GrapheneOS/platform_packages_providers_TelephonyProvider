@@ -1037,6 +1037,15 @@ public class SmsProvider extends ContentProvider {
                 return null;
         }
 
+        Long personId = null;
+        if (type == Sms.MESSAGE_TYPE_INBOX) {
+            String address = initialValues != null ? initialValues.getAsString(Sms.ADDRESS) : null;
+            Long person = initialValues != null ? initialValues.getAsLong(Sms.PERSON) : null;
+            if (person == null && !TextUtils.isEmpty(address)) {
+                personId = lookupPerson(address);
+            }
+        }
+
         SQLiteDatabase db = getWritableDatabase(match);
         SQLiteOpenHelper sqLiteOpenHelper = getDBOpenHelper(match);
         if (sqLiteOpenHelper instanceof MmsSmsDatabaseHelper) {
@@ -1117,28 +1126,8 @@ public class SmsProvider extends ContentProvider {
                 }
                 values.put(Telephony.Sms.CONTAINS_OTP, otpType);
 
-                // Look up the person if not already filled in.
-                if ((values.getAsLong(Sms.PERSON) == null) && (!TextUtils.isEmpty(address))) {
-                    Cursor cursor = null;
-                    Uri uri = Uri.withAppendedPath(Contacts.Phones.CONTENT_FILTER_URL,
-                            Uri.encode(address));
-                    try {
-                        cursor = getContext().getContentResolver().query(
-                                uri,
-                                CONTACT_QUERY_PROJECTION,
-                                null, null, null);
-
-                        if (cursor != null && cursor.moveToFirst()) {
-                            Long id = Long.valueOf(cursor.getLong(PERSON_ID_COLUMN));
-                            values.put(Sms.PERSON, id);
-                        }
-                    } catch (Exception ex) {
-                        Log.e(TAG, "insert: query contact uri " + uri + " caught ", ex);
-                    } finally {
-                        if (cursor != null) {
-                            cursor.close();
-                        }
-                    }
+                if (personId != null) {
+                    values.put(Sms.PERSON, personId);
                 }
             } else {
                 // Mark all non-inbox messages read.
@@ -2042,5 +2031,34 @@ public class SmsProvider extends ContentProvider {
             MmsSmsDatabaseHelper.updateThreads(db, selectionBySubIds, null);
             notifyChange(true, uri, getCallingPackage());
         }
+    }
+
+    /**
+     * Looks up the person ID associated with the given address from ContactsProvider.
+     * Uses modern ContactsContract API.
+     */
+    private Long lookupPerson(String address) {
+        if (TextUtils.isEmpty(address)) {
+            return null;
+        }
+        Cursor cursor = null;
+        Uri uri = Uri.withAppendedPath(
+                Contacts.Phones.CONTENT_FILTER_URL, Uri.encode(address));
+        long identityToken = Binder.clearCallingIdentity();
+        try {
+            cursor = getContext().getContentResolver().query(
+                    uri, CONTACT_QUERY_PROJECTION, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                return cursor.getLong(PERSON_ID_COLUMN);
+            }
+        } catch (Exception ex) {
+            Log.e(TAG, "lookupPerson: query contact uri " + uri + " caught ", ex);
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+            Binder.restoreCallingIdentity(identityToken);
+        }
+        return null;
     }
 }
