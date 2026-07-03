@@ -57,3 +57,27 @@ def main():
 if __name__ == '__main__':
   main()
 ```
+
+====== carrier_privileges.textpb ======
+
+This file is the textpb version of carrier_privileges.pb files under assets/latest_carrier_privileges/.
+You should edit this file and then compile it to produce the binary .pb file.
+
+===== carrier_privileges.pb =====
+
+This file defines segmented carrier privileges and is consumed by CarrierPrivilegesProvider.
+
+===== How to compile carrier_privileges.pb =====
+
+Use the `protoc` compiler to convert the textproto to binary:
+
+```bash
+protoc --encode=carrierPrivileges.SegmentedCarrierPrivilegesConfig \
+  -I packages/providers/TelephonyProvider/proto/src/ \
+  packages/providers/TelephonyProvider/proto/src/carrierPrivileges.proto \
+  < packages/providers/TelephonyProvider/assets/latest_carrier_privileges/carrier_privileges.textpb \
+  > packages/providers/TelephonyProvider/assets/latest_carrier_privileges/carrier_privileges.pb
+```
+
+Note: If `protoc` is not installed globally, you can use one of the prebuilts in the Android tree, e.g.:
+`vendor/google_contexthub/chre/build/protoc_internal/protoc`
