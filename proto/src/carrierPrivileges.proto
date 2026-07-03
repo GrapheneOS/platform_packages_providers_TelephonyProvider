@@ -1,0 +1,70 @@
+//
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//      http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+
+syntax = "proto2";
+
+package carrierPrivileges;
+
+option java_package = "com.android.providers.telephony";
+option java_outer_classname = "CarrierPrivilegesProto";
+
+// Represents the complete segmented carrier privileges configuration.
+message SegmentedCarrierPrivilegesConfig {
+    // The version of the configuration.
+    optional int32 version = 1;
+    // The list of carrier-specific privilege assignments.
+    repeated CarrierAssignment assignments = 2;
+}
+
+// Represents the privileges assigned to a specific carrier apps.
+message CarrierAssignment {
+    // The canonical carrier ID.
+    optional int32 carrier_id = 1;
+    // The list of app privilege rules for this carrier.
+    repeated AppPrivilegeRule rules = 2;
+}
+
+// Defines the specific segments or permissions that can be granted.
+enum AllowedSegments {
+    READ_PRIVILEGED_DEVICE_IDENTIFIERS = 1;
+    READ_PRIVILEGED_IMS_STATE = 2;
+    READ_PRIVILEGED_TELEPHONY_STATE = 3;
+    READ_PRIVILEGED_TELECOM_STATE = 4;
+    READ_PRIVILEGED_SUBSCRIPTION_STATE = 5;
+    MODIFY_IMS_STATE = 6;
+    MODIFY_TELEPHONY_STATE = 7;
+    MODIFY_SUBSCRIPTION_STATE = 8;
+    MODIFY_TELECOM_STATE = 9;
+    READ_MESSAGE_GROUP = 10;
+    SEND_MESSAGE_GROUP = 11;
+    READ_CALL_LOG = 12;
+    WRITE_CALL_LOG = 13;
+    WRITE_CONTACTS = 14;
+    READ_CONTACTS = 15;
+    MANAGE_CALL = 16;
+    MANAGE_VOICEMAIL = 17;
+    MANAGE_BLUETOOTH = 18;
+}
+
+// Defines the privilege rules for a specific application.
+message AppPrivilegeRule {
+    // The package name of the application.
+    optional string package_name = 1;
+    // The SHA-1 or SHA-256 certificate hashes of the application for verification.
+    repeated bytes certificate_hash = 2;
+    // The specific segments allowed for this application.
+    repeated AllowedSegments allowed_segments = 3;
+}
