@@ -40,23 +40,24 @@ import android.database.ContentObserver;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
+import android.os.Process;
 import android.os.UserHandle;
+import android.platform.test.annotations.EnableFlags;
 import android.provider.Telephony;
 import android.telephony.SmsManager;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyManager;
+import android.telephony.emergency.EmergencyNumber;
 import android.test.mock.MockContentResolver;
 import android.util.Log;
 import android.view.textclassifier.TextClassificationManager;
-import android.platform.test.annotations.EnableFlags;
-import android.os.Process;
 
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.filters.SmallTest;
 
-import com.android.internal.telephony.flags.Flags;
 import com.android.internal.telephony.ISms;
+import com.android.internal.telephony.flags.Flags;
 import com.android.internal.telephony.metrics.ReadRestrictionStatsLogger;
 
 import junit.framework.TestCase;
@@ -68,6 +69,7 @@ import org.mockito.MockitoAnnotations;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -576,6 +578,78 @@ public class SmsProviderTest extends TestCase {
                         containsOtp != Telephony.Sms.OTP_TYPE_PENDING);
             }
         });
+    }
+
+    @Test
+    @SmallTest
+    public void testQuery_restrictedUser_cannotReadEmergencySmsOfOtherUser() {
+        // 1. Mock TelephonyManager to return "911" as emergency number,
+        // and isEmergencyNumber("911") as true.
+        // Also mock FEATURE_TELEPHONY_CALLING to return true.
+        when(mPackageManager.hasSystemFeature(
+                PackageManager.FEATURE_TELEPHONY_CALLING)).thenReturn(true);
+        TelephonyManager mockTelephonyManager = mock(TelephonyManager.class);
+        when(mContext.getSystemService(TelephonyManager.class)).thenReturn(mockTelephonyManager);
+        when(mContext.getSystemService(Context.TELEPHONY_SERVICE)).thenReturn(mockTelephonyManager);
+
+        List<EmergencyNumber> emergencyNumberList = new ArrayList<>();
+        emergencyNumberList.add(new EmergencyNumber("911", "us", "000",
+                EmergencyNumber.EMERGENCY_SERVICE_CATEGORY_POLICE, null, 0, 0));
+        Map<Integer, List<EmergencyNumber>> emergencyNumberMap = Map.of(-1, emergencyNumberList);
+        when(mockTelephonyManager.getEmergencyNumberList()).thenReturn(emergencyNumberMap);
+        when(mockTelephonyManager.isEmergencyNumber("911")).thenReturn(true);
+
+        // 2. Insert an emergency SMS (address = 911) with subId = 1 (simulating victim's SMS)
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.ADDRESS, "911");
+        values.put(Telephony.Sms.BODY, "emergency text");
+        values.put(Telephony.Sms.SUBSCRIPTION_ID, 1);
+        values.put(Telephony.Sms.THREAD_ID, 1);
+        Uri insertedUri = mContentResolver.insert(Uri.parse("content://sms"), values);
+        assertNotNull(insertedUri);
+
+        // 3. Mock SubscriptionManager to return ONLY subId = 2 for the caller (simulating caller
+        // has no access to subId 1)
+        List<SubscriptionInfo> subscriptionInfoList = new ArrayList<>();
+        SubscriptionInfo subscriptionInfo2 = new SubscriptionInfo.Builder()
+                .setId(2)
+                .setSimSlotIndex(1)
+                .build();
+        subscriptionInfoList.add(subscriptionInfo2);
+        when(mSubscriptionManager.getSubscriptionInfoListAssociatedWithUser(mMyUserHandle))
+                .thenReturn(subscriptionInfoList);
+        when(mSubscriptionManager.isSubscriptionAssociatedWithUser(2, mMyUserHandle))
+                .thenReturn(true);
+        when(mSubscriptionManager.isSubscriptionAssociatedWithUser(1, mMyUserHandle))
+                .thenReturn(false);
+
+        // 4. Ensure we have the sms_restricted view created
+        SQLiteDatabase db = mSmsProviderTestable.mCeOpenHelper.getWritableDatabase();
+        db.execSQL(
+                "CREATE VIEW IF NOT EXISTS sms_restricted AS SELECT _id, thread_id, address, "
+                        + "person, date, date_sent, protocol, read, status, type, "
+                        + "reply_path_present, subject, body, service_center, locked, sub_id,"
+                        + " error_code, creator, seen, read_restriction"
+                        + " FROM sms WHERE (type=1 OR type=2)");
+
+        try {
+            // 5. Query SMS as a restricted caller
+            Cursor cursor = mSmsProviderTestable.query(
+                    Telephony.Sms.CONTENT_URI, null, null, null, null);
+
+            // 6. Verify result
+            // BUGGY: The query will return the message because "address = 911" matches the
+            // emergency OR clause.
+            // FIXED: The query should return 0 rows because the caller only has access to subId 2.
+            assertNotNull(cursor);
+            assertEquals(
+                    "Restricted caller should not be able to read emergency SMS of other"
+                            + " subscriptions",
+                    0, cursor.getCount());
+            cursor.close();
+        } finally {
+            db.execSQL("DROP VIEW IF EXISTS sms_restricted");
+        }
     }
 
     private ContentValues getFakeRawValue() {
