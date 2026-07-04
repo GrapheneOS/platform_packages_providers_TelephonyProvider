@@ -138,6 +138,12 @@
                   android:singleUser="true"
                   android:multiprocess="false" />
 
+        <provider android:name="CarrierPrivilegesProvider"
+                  android:authorities="carrier_privileges"
+                  android:exported="true"
+                  android:singleUser="true"
+                  android:multiprocess="false" />
+
         <provider android:name="SatelliteProvider"
                   android:authorities="satellite"
                   android:exported="false"

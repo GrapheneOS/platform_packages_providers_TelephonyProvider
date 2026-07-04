@@ -1,0 +1,35 @@
+# TODO(b/515170862): Update to prod version once ready.
+version: 1
+assignments {
+  carrier_id: 1900000001
+  rules {
+    package_name: "com.test.app1"
+    certificate_hash: "\x61\x62\x63"
+    allowed_segments: MANAGE_CALL
+    allowed_segments: MANAGE_VOICEMAIL
+  }
+}
+assignments {
+  carrier_id: 1900000002
+  rules {
+    package_name: "com.test.app2"
+    certificate_hash: "\x64\x65\x66"
+    allowed_segments: READ_PRIVILEGED_DEVICE_IDENTIFIERS
+    allowed_segments: MODIFY_TELEPHONY_STATE
+  }
+  rules {
+    package_name: "com.test.app3"
+    certificate_hash: "\x67\x68\x69"
+    allowed_segments: READ_PRIVILEGED_TELECOM_STATE
+  }
+}
+assignments {
+  carrier_id: 1900000003
+  rules {
+    package_name: "com.test.app4"
+    certificate_hash: "\x70\x71\x72"
+    allowed_segments: READ_PRIVILEGED_IMS_STATE
+    allowed_segments: READ_PRIVILEGED_SUBSCRIPTION_STATE
+    allowed_segments: MODIFY_IMS_STATE
+  }
+}

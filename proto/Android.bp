@@ -19,7 +19,7 @@ package {
 
 filegroup {
     name: "telephonyprovider-proto-sources",
-    srcs: ["src/**/*.proto"],
+    srcs: ["src/**/carrierId.proto"],
 }
 
 java_library_static {
@@ -37,4 +37,14 @@ java_library_static {
     jarjar_rules: "jarjar-rules.txt",
     // Pin java_version until jarjar is certified to support later versions. http://b/72703434
     java_version: "1.8",
+}
+
+java_library_static {
+    name: "telephonyprovider-proto-lite",
+    proto: {
+        type: "lite",
+    },
+    srcs: ["src/**/carrierPrivileges.proto"],
+    host_supported: true,
+    jarjar_rules: "jarjar-rules.txt",
 }
