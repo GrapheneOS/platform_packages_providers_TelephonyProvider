@@ -740,4 +740,70 @@ public class SmsProviderTest extends TestCase {
             cursor.close();
         }
     }
+
+    @Test
+    @SmallTest
+    public void testDeleteSmsAllIdWithDifferentSubIdFails() {
+        int mySubId = SmsManager.getDefaultSmsSubscriptionId();
+        int otherSubId = mySubId + 1;
+        if (otherSubId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            otherSubId++;
+        }
+
+        // Associate otherSubId with the user temporarily to allow insertion
+        doReturn(true).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(otherSubId, mMyUserHandle);
+
+        // Insert a message belonging to otherSubId
+        final ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.SUBSCRIPTION_ID, otherSubId);
+        values.put(Telephony.Sms.ADDRESS, "123456");
+        values.put(Telephony.Sms.BODY, "Test message");
+        values.put(Telephony.Sms.THREAD_ID, 1L); // Bypass thread ID allocation
+
+        Uri uri = mContentResolver.insert(Telephony.Sms.CONTENT_URI, values);
+        assertNotNull(uri);
+        long messageId = Long.parseLong(uri.getLastPathSegment());
+
+        // Disassociate otherSubId from the user to simulate different user context
+        doReturn(false).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(otherSubId, mMyUserHandle);
+        // Ensure mySubId is still associated
+        doReturn(true).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(mySubId, mMyUserHandle);
+
+        // Configure getSubscriptionInfoListAssociatedWithUser to only return mySubId
+        List<SubscriptionInfo> subscriptionInfoList = new ArrayList<>();
+        SubscriptionInfo subscriptionInfo1 = new SubscriptionInfo.Builder()
+                .setId(mySubId)
+                .setSimSlotIndex(0)
+                .build();
+        subscriptionInfoList.add(subscriptionInfo1);
+        doReturn(subscriptionInfoList).when(mSubscriptionManager)
+                .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+
+        // Attempt to delete the message by ID
+        Uri deleteUri = Uri.withAppendedPath(
+                Telephony.Sms.CONTENT_URI, String.valueOf(messageId));
+        int deletedRows = mContentResolver.delete(deleteUri, null, null);
+
+        // Assertions: With the fix, deletedRows should be 0.
+        // Without the fix, it would be 1.
+        assertEquals(0, deletedRows);
+
+        // Verify the message is still in the database by re-associating otherSubId
+        doReturn(true).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(otherSubId, mMyUserHandle);
+        subscriptionInfoList.add(new SubscriptionInfo.Builder()
+                .setId(otherSubId)
+                .setSimSlotIndex(1)
+                .build());
+        doReturn(subscriptionInfoList).when(mSubscriptionManager)
+                .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+
+        Cursor checkCursor = mContentResolver.query(deleteUri, null, null, null, null);
+        assertNotNull(checkCursor);
+        assertEquals(1, checkCursor.getCount());
+        checkCursor.close();
+    }
 }
