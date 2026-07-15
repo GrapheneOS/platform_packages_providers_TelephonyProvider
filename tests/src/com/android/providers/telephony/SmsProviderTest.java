@@ -347,6 +347,27 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
+    public void testDelete_withUnbalancedParentheses_returnsZero() {
+        Uri testUri = Telephony.Sms.CONTENT_URI;
+        String maliciousSelection = "1=1) OR (1=1";
+        int count = mSmsProviderTestable.delete(testUri, maliciousSelection, null);
+        assertEquals(0, count);
+    }
+
+    @Test
+    @SmallTest
+    public void testUpdate_withUnbalancedParentheses_returnsZero() {
+        Uri testUri = Telephony.Sms.CONTENT_URI;
+        ContentValues values = new ContentValues();
+        values.put(Telephony.Sms.READ, 1);
+        String maliciousSelection = "1=1) OR (1=1";
+        int count = mSmsProviderTestable.update(testUri, values, maliciousSelection, null);
+        assertEquals(0, count);
+    }
+
+
+    @Test
+    @SmallTest
     @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void testQuery_triesToReadAllMessages_logsReadRestrictionStats() {
                 final ContentValues values = new ContentValues();
