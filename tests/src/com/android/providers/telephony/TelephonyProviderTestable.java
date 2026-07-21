@@ -143,6 +143,7 @@ public class TelephonyProviderTestable extends TelephonyProvider {
         mMockInjector.fakeCallingUid(uid);
     }
 
+
     /**
      * An in memory DB for TelephonyProviderTestable to use
      */

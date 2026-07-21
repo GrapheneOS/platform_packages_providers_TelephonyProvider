@@ -1444,7 +1444,7 @@ public class SmsProvider extends ContentProvider {
                     selectionByEmergencyNumbers : selectionBySubIds;
         }
 
-        int count;
+        int count = 0;
         int match = sURLMatcher.match(url);
         SQLiteDatabase db = getWritableDatabase(match);
         String debugMessage = getCallingPackage() + ";SmsProvider.delete;" + url;
@@ -1459,7 +1459,7 @@ public class SmsProvider extends ContentProvider {
         switch (match) {
             case SMS_ALL:
                 if (filter == null) {
-                    // No subscriptions associated with user and no emergency numbers, return 0.
+                    // No subscriptions associated with user
                     return 0;
                 }
                 where = DatabaseUtils.concatenateWhere(where, filter);
@@ -1471,9 +1471,17 @@ public class SmsProvider extends ContentProvider {
                 break;
 
             case SMS_ALL_ID:
+                if (filter == null) {
+                    // No subscriptions associated with user
+                    return 0;
+                }
                 try {
                     int message_id = Integer.parseInt(url.getPathSegments().get(0));
-                    count = MmsSmsDatabaseHelper.deleteOneSms(db, message_id);
+                    String whereClause = DatabaseUtils.concatenateWhere(
+                            "_id=" + message_id, filter);
+                    if (DatabaseUtils.queryNumEntries(db, TABLE_SMS, whereClause) > 0) {
+                        count = MmsSmsDatabaseHelper.deleteOneSms(db, message_id);
+                    }
                 } catch (Exception e) {
                     throw new IllegalArgumentException(
                         "Bad message id: " + url.getPathSegments().get(0));
