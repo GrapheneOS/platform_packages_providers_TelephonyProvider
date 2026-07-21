@@ -4251,21 +4251,23 @@ public class TelephonyProvider extends ContentProvider
         }
 
         // Update the internal file with subIds that we just restored.
-        previouslyRestoredSubIdsList.addAll(newlyRestoredSubIds);
-        backedUpDataBundle.putIntArray(
-                KEY_PREVIOUSLY_RESTORED_SUB_IDS,
-                previouslyRestoredSubIdsList.stream().mapToInt(i -> i).toArray());
-        try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
-            backedUpDataBundle.writeToStream(outputStream);
-            if (Flags.writeSimAsync()) {
-                // Persist the updated list of restored subscriptions to internal storage.
-                writeSimSettingsToInternalStorageAsync(outputStream.toByteArray());
-            } else {
-                writeSimSettingsToInternalStorage(outputStream.toByteArray());
+        if (!newlyRestoredSubIds.isEmpty()) {
+            previouslyRestoredSubIdsList.addAll(newlyRestoredSubIds);
+            backedUpDataBundle.putIntArray(
+                    KEY_PREVIOUSLY_RESTORED_SUB_IDS,
+                    previouslyRestoredSubIdsList.stream().mapToInt(i -> i).toArray());
+            try (ByteArrayOutputStream outputStream = new ByteArrayOutputStream()) {
+                backedUpDataBundle.writeToStream(outputStream);
+                if (Flags.writeSimAsync()) {
+                    // Persist the updated list of restored subscriptions to internal storage.
+                    writeSimSettingsToInternalStorageAsync(outputStream.toByteArray());
+                } else {
+                    writeSimSettingsToInternalStorage(outputStream.toByteArray());
+                }
+            } catch (IOException e) {
+                loge("Not able to convert SimInfoDB to byte array. Not storing which subIds were "
+                        + "restored");
             }
-        } catch (IOException e) {
-            loge("Not able to convert SimInfoDB to byte array. Not storing which subIds were "
-                    + "restored");
         }
         log("mergeBackedUpDataToSimInfoDb: restoration complete. changed=" + changed);
         return changed;
@@ -5972,7 +5974,7 @@ public class TelephonyProvider extends ContentProvider
         if (match == URL_SIMINFO) {
             checkPermissionForSimInfoTable();
         } else {
-            if (projectionIn != null) {
+            if (projectionIn != null && projectionIn.length > 0) {
                 for (String column : projectionIn) {
                     if (TYPE.equals(column) ||
                             MMSC.equals(column) ||
