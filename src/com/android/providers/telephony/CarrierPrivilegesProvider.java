@@ -30,6 +30,7 @@ import android.database.sqlite.SQLiteQueryBuilder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.Telephony;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -71,17 +72,14 @@ public class CarrierPrivilegesProvider extends ContentProvider {
     private static final int URL_UPDATE_FROM_PB = 2;
     private static final int URL_GET_VERSION = 3;
 
-    public static final String AUTHORITY = "carrier_privileges";
+    public static final String AUTHORITY = Telephony.CarrierPrivileges.AUTHORITY;
     public static final String CARRIER_PRIVILEGES_TABLE = "carrier_privileges";
 
-    // Column names
-    public static final String CARRIER_ID = "carrier_id";
-    public static final String PACKAGE_NAME = "package_name";
-    public static final String CERTIFICATE_HASH = "certificate_hash";
-    public static final String ALLOWED_SEGMENTS = "allowed_segments";
-
     private static final List<String> UNIQUE_FIELDS =
-            Arrays.asList(CARRIER_ID, PACKAGE_NAME, CERTIFICATE_HASH);
+            Arrays.asList(
+                    Telephony.CarrierPrivileges.COLUMN_CARRIER_ID,
+                    Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME,
+                    Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH);
 
     private final Object mLock = new Object();
     private boolean mDbInitialized = false;
@@ -93,13 +91,13 @@ public class CarrierPrivilegesProvider extends ContentProvider {
         return "CREATE TABLE "
                 + tableName
                 + "(_id INTEGER PRIMARY KEY,"
-                + CARRIER_ID
+                + Telephony.CarrierPrivileges.COLUMN_CARRIER_ID
                 + " INTEGER NOT NULL,"
-                + PACKAGE_NAME
+                + Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME
                 + " TEXT NOT NULL,"
-                + CERTIFICATE_HASH
+                + Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH
                 + " BLOB NOT NULL,"
-                + ALLOWED_SEGMENTS
+                + Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS
                 + " TEXT NOT NULL,"
                 + "UNIQUE ("
                 + TextUtils.join(", ", UNIQUE_FIELDS)
@@ -246,10 +244,18 @@ public class CarrierPrivilegesProvider extends ContentProvider {
                         for (ByteString certHash : rule.getCertificateHashList()) {
                             if (certHash.isEmpty()) continue;
                             ContentValues cv = new ContentValues();
-                            cv.put(CARRIER_ID, assignment.getCarrierId());
-                            cv.put(PACKAGE_NAME, rule.getPackageName());
-                            cv.put(CERTIFICATE_HASH, certHash.toByteArray());
-                            cv.put(ALLOWED_SEGMENTS, segmentsStr);
+                            cv.put(
+                                    Telephony.CarrierPrivileges.COLUMN_CARRIER_ID,
+                                    assignment.getCarrierId());
+                            cv.put(
+                                    Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME,
+                                    rule.getPackageName());
+                            cv.put(
+                                    Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH,
+                                    certHash.toByteArray());
+                            cv.put(
+                                    Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS,
+                                    segmentsStr);
 
                             // Ignore rows that are a duplicate entry for the same app.
                             if (db.insertWithOnConflict(

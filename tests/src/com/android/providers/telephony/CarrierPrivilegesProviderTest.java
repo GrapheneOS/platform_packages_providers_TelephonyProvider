@@ -34,6 +34,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import android.os.Handler;
+import android.provider.Telephony;
 import android.test.mock.MockContentResolver;
 import android.test.mock.MockContext;
 import android.util.Log;
@@ -139,7 +140,7 @@ public class CarrierPrivilegesProviderTest {
     public void testInsertUnsupported() {
         try {
             ContentValues cv = new ContentValues();
-            cv.put(CarrierPrivilegesProvider.CARRIER_ID, TEST_CARRIER_ID);
+            cv.put(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID, TEST_CARRIER_ID);
             mContentResolver.insert(
                     Uri.parse("content://" + CarrierPrivilegesProvider.AUTHORITY + "/all"), cv);
             fail("insert should be unsupported");
@@ -166,10 +167,10 @@ public class CarrierPrivilegesProviderTest {
         // Insert data directly into the database to test query
         SQLiteDatabase db = mProviderTestable.getWritableDatabase();
         ContentValues cv = new ContentValues();
-        cv.put(CarrierPrivilegesProvider.CARRIER_ID, TEST_CARRIER_ID);
-        cv.put(CarrierPrivilegesProvider.PACKAGE_NAME, TEST_PACKAGE_NAME);
-        cv.put(CarrierPrivilegesProvider.CERTIFICATE_HASH, TEST_CERT_HASH);
-        cv.put(CarrierPrivilegesProvider.ALLOWED_SEGMENTS, TEST_ALLOWED_SEGMENTS);
+        cv.put(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID, TEST_CARRIER_ID);
+        cv.put(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME, TEST_PACKAGE_NAME);
+        cv.put(Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH, TEST_CERT_HASH);
+        cv.put(Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS, TEST_ALLOWED_SEGMENTS);
         long rowId = db.insert(CarrierPrivilegesProvider.CARRIER_PRIVILEGES_TABLE, null, cv);
         assertTrue(rowId > 0);
 
@@ -179,7 +180,7 @@ public class CarrierPrivilegesProviderTest {
                 mContentResolver.query(
                         uri,
                         null,
-                        CarrierPrivilegesProvider.CARRIER_ID + "=?",
+                        Telephony.CarrierPrivileges.COLUMN_CARRIER_ID + "=?",
                         new String[] {String.valueOf(TEST_CARRIER_ID)},
                         null);
         assertNotNull(cursor);
@@ -187,7 +188,8 @@ public class CarrierPrivilegesProviderTest {
         assertTrue(cursor.moveToFirst());
         assertEquals(
                 TEST_PACKAGE_NAME,
-                cursor.getString(cursor.getColumnIndex(CarrierPrivilegesProvider.PACKAGE_NAME)));
+                cursor.getString(
+                        cursor.getColumnIndex(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME)));
         cursor.close();
     }
 
@@ -246,20 +248,24 @@ public class CarrierPrivilegesProviderTest {
 
         assertTrue(cursor.moveToFirst());
         assertEquals(
-                999, cursor.getInt(cursor.getColumnIndex(CarrierPrivilegesProvider.CARRIER_ID)));
+                999,
+                cursor.getInt(
+                        cursor.getColumnIndex(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID)));
         assertEquals(
                 "com.mock.app",
-                cursor.getString(cursor.getColumnIndex(CarrierPrivilegesProvider.PACKAGE_NAME)));
+                cursor.getString(
+                        cursor.getColumnIndex(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME)));
         assertEquals(
                 "[1,2]",
                 cursor.getString(
-                        cursor.getColumnIndex(CarrierPrivilegesProvider.ALLOWED_SEGMENTS)));
+                        cursor.getColumnIndex(
+                                Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS)));
         assertTrue(
                 java.util.Arrays.equals(
                         new byte[] {9, 9, 9},
                         cursor.getBlob(
                                 cursor.getColumnIndex(
-                                        CarrierPrivilegesProvider.CERTIFICATE_HASH))));
+                                        Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH))));
         assertTrue(mContentObserver.changed);
 
         cursor.close();
@@ -271,40 +277,40 @@ public class CarrierPrivilegesProviderTest {
 
         // Row 1 - Matches Carrier ID 1
         ContentValues cv1 = new ContentValues();
-        cv1.put(CarrierPrivilegesProvider.CARRIER_ID, 1);
-        cv1.put(CarrierPrivilegesProvider.PACKAGE_NAME, "com.test.app1");
-        cv1.put(CarrierPrivilegesProvider.CERTIFICATE_HASH, new byte[] {1, 1, 1});
-        cv1.put(CarrierPrivilegesProvider.ALLOWED_SEGMENTS, "[10,11]");
+        cv1.put(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID, 1);
+        cv1.put(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME, "com.test.app1");
+        cv1.put(Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH, new byte[] {1, 1, 1});
+        cv1.put(Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS, "[10,11]");
         db.insert(CarrierPrivilegesProvider.CARRIER_PRIVILEGES_TABLE, null, cv1);
 
         // Row 2 - Matches Carrier ID 1
         ContentValues cv2 = new ContentValues();
-        cv2.put(CarrierPrivilegesProvider.CARRIER_ID, 1);
-        cv2.put(CarrierPrivilegesProvider.PACKAGE_NAME, "com.test.app2");
-        cv2.put(CarrierPrivilegesProvider.CERTIFICATE_HASH, new byte[] {2, 2, 2});
-        cv2.put(CarrierPrivilegesProvider.ALLOWED_SEGMENTS, "[12]");
+        cv2.put(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID, 1);
+        cv2.put(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME, "com.test.app2");
+        cv2.put(Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH, new byte[] {2, 2, 2});
+        cv2.put(Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS, "[12]");
         db.insert(CarrierPrivilegesProvider.CARRIER_PRIVILEGES_TABLE, null, cv2);
 
         // Row 3 - Does NOT match Carrier ID 1 (Carrier ID 2)
         ContentValues cv3 = new ContentValues();
-        cv3.put(CarrierPrivilegesProvider.CARRIER_ID, 2);
-        cv3.put(CarrierPrivilegesProvider.PACKAGE_NAME, "com.test.app3");
-        cv3.put(CarrierPrivilegesProvider.CERTIFICATE_HASH, new byte[] {3, 3, 3});
-        cv3.put(CarrierPrivilegesProvider.ALLOWED_SEGMENTS, "[13]");
+        cv3.put(Telephony.CarrierPrivileges.COLUMN_CARRIER_ID, 2);
+        cv3.put(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME, "com.test.app3");
+        cv3.put(Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH, new byte[] {3, 3, 3});
+        cv3.put(Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS, "[13]");
         db.insert(CarrierPrivilegesProvider.CARRIER_PRIVILEGES_TABLE, null, cv3);
 
         // Query for Carrier ID 1, asking for specific columns
         Uri uri = Uri.parse("content://" + CarrierPrivilegesProvider.AUTHORITY + "/all");
         String[] projection = {
-            CarrierPrivilegesProvider.PACKAGE_NAME,
-            CarrierPrivilegesProvider.CERTIFICATE_HASH,
-            CarrierPrivilegesProvider.ALLOWED_SEGMENTS
+            Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME,
+            Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH,
+            Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS
         };
         Cursor cursor =
                 mContentResolver.query(
                         uri,
                         projection,
-                        CarrierPrivilegesProvider.CARRIER_ID + "=?",
+                        Telephony.CarrierPrivileges.COLUMN_CARRIER_ID + "=?",
                         new String[] {"1"},
                         null);
 
@@ -315,33 +321,37 @@ public class CarrierPrivilegesProviderTest {
         assertTrue(cursor.moveToFirst());
         assertEquals(
                 "com.test.app1",
-                cursor.getString(cursor.getColumnIndex(CarrierPrivilegesProvider.PACKAGE_NAME)));
+                cursor.getString(
+                        cursor.getColumnIndex(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME)));
         assertTrue(
                 java.util.Arrays.equals(
                         new byte[] {1, 1, 1},
                         cursor.getBlob(
                                 cursor.getColumnIndex(
-                                        CarrierPrivilegesProvider.CERTIFICATE_HASH))));
+                                        Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH))));
         assertEquals(
                 "[10,11]",
                 cursor.getString(
-                        cursor.getColumnIndex(CarrierPrivilegesProvider.ALLOWED_SEGMENTS)));
+                        cursor.getColumnIndex(
+                                Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS)));
 
         // Verify Row 2
         assertTrue(cursor.moveToNext());
         assertEquals(
                 "com.test.app2",
-                cursor.getString(cursor.getColumnIndex(CarrierPrivilegesProvider.PACKAGE_NAME)));
+                cursor.getString(
+                        cursor.getColumnIndex(Telephony.CarrierPrivileges.COLUMN_PACKAGE_NAME)));
         assertTrue(
                 java.util.Arrays.equals(
                         new byte[] {2, 2, 2},
                         cursor.getBlob(
                                 cursor.getColumnIndex(
-                                        CarrierPrivilegesProvider.CERTIFICATE_HASH))));
+                                        Telephony.CarrierPrivileges.COLUMN_CERTIFICATE_HASH))));
         assertEquals(
                 "[12]",
                 cursor.getString(
-                        cursor.getColumnIndex(CarrierPrivilegesProvider.ALLOWED_SEGMENTS)));
+                        cursor.getColumnIndex(
+                                Telephony.CarrierPrivileges.COLUMN_ALLOWED_SEGMENTS)));
 
         cursor.close();
     }
