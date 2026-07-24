@@ -365,7 +365,7 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
     private static boolean sFakeLowStorageTest = false;     // for testing only
 
     static final String DATABASE_NAME = "mmssms.db";
-    static final int DATABASE_VERSION = 75;
+    static final int DATABASE_VERSION = 76;
     private static final int IDLE_CONNECTION_TIMEOUT_MS = 30000;
 
     private final Context mContext;
@@ -2054,6 +2054,22 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
             } finally {
                 db.endTransaction();
             }
+            // fall through
+        case 75:
+            if (currentVersion <= 75) {
+                return;
+            }
+            db.beginTransaction();
+            try {
+                upgradeDatabaseToVersion76(db);
+                db.setTransactionSuccessful();
+            } catch (Throwable ex) {
+                Log.e(TAG, "[upgradeDatabaseToVersion76] " + ex.getMessage(), ex);
+                logException(ex, oldVersion, currentVersion, 76);
+                break; // force to destroy all old data;
+            } finally {
+                db.endTransaction();
+            }
             return;
         }
 
@@ -2478,6 +2494,21 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
         createPduUpdateThreadOnInsertTrigger(db);
         createSmsUpdateThreadOnInsertTrigger(db);
         createSmsUpdateThreadDateSubjectOnUpdateTrigger(db);
+    }
+
+    /**
+     * Applies triggers related to read_restriction column propagation to threads and
+     * canonical_addresses tables. These triggers were originally added in version 71, but were
+     * applied only on database creation and not on upgrade.
+     *
+     * <p> The trigger definitions are not changing in this upgrade.
+     */
+    private void upgradeDatabaseToVersion76(SQLiteDatabase db) {
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_SMS_TRIGGER);
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_SMS_TRIGGER);
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_PDU_TRIGGER);
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_PDU_TRIGGER);
+        db.execSQL(UPDATE_CANONICAL_ADDRESS_ON_THREAD_RESTRICTION_CHANGE_TRIGGER);
     }
 
     private void createPduThreadIdReadDateIndex(
