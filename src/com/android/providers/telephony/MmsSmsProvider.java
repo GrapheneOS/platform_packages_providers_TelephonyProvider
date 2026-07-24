@@ -427,6 +427,7 @@ public class MmsSmsProvider extends ContentProvider {
             String selection, String[] selectionArgs, String sortOrder) {
         long startTime = SystemClock.elapsedRealtime();
         Cursor cursor = null;
+        boolean success = false;
 
         int targetUri = ProviderMetricsLogger.TARGET_URI_CONVERSATIONS;
         int match = URI_MATCHER.match(uri);
@@ -452,6 +453,7 @@ public class MmsSmsProvider extends ContentProvider {
                         startTime,
                         cursor.getCount());
             }
+            success = true;
         } catch (SQLiteDatabaseLockedException e) { // Lock
             ProviderMetricsLogger.logDbLockContention(getContext(),
                     ProviderMetricsLogger.OPERATION_QUERY, targetUri);
@@ -461,6 +463,10 @@ public class MmsSmsProvider extends ContentProvider {
             ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
             throw e;
         } finally {
+            if (!success && cursor != null) {
+                cursor.close();
+                cursor = null;
+            }
             // Always remove the ThreadLocal value to prevent memory leaks and state pollution
             // when the binder thread is returned to the pool.
             sAccessRestricted.remove();
