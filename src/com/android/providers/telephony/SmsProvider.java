@@ -1510,7 +1510,20 @@ public class SmsProvider extends ContentProvider {
                 MmsSmsDatabaseHelper.updateThread(db, threadID);
                 break;
 
-            case SMS_RAW_MESSAGE:
+            case SMS_RAW_MESSAGE: {
+                final long rawToken = Binder.clearCallingIdentity();
+                String rawFilter = null;
+                try {
+                    rawFilter = ProviderUtil.getSelectionBySubIds(getContext(),
+                            callerUserHandle, TABLE_RAW);
+                } finally {
+                    Binder.restoreCallingIdentity(rawToken);
+                }
+                if (rawFilter == null) {
+                    return 0;
+                }
+                where = DatabaseUtils.concatenateWhere(where, rawFilter);
+
                 ContentValues cv = new ContentValues();
                 cv.put("deleted", 1);
                 count = db.update(TABLE_RAW, cv, where, whereArgs);
@@ -1519,14 +1532,29 @@ public class SmsProvider extends ContentProvider {
                 }
                 notifyIfNotDefault = false;
                 break;
+            }
 
-            case SMS_RAW_MESSAGE_PERMANENT_DELETE:
+            case SMS_RAW_MESSAGE_PERMANENT_DELETE: {
+                final long rawToken = Binder.clearCallingIdentity();
+                String rawFilter = null;
+                try {
+                    rawFilter = ProviderUtil.getSelectionBySubIds(getContext(),
+                            callerUserHandle, TABLE_RAW);
+                } finally {
+                    Binder.restoreCallingIdentity(rawToken);
+                }
+                if (rawFilter == null) {
+                    return 0;
+                }
+                where = DatabaseUtils.concatenateWhere(where, rawFilter);
+
                 count = db.delete(TABLE_RAW, where, whereArgs);
                 if (Log.isLoggable(TAG, Log.VERBOSE)) {
                     Log.d(TAG, "delete: num rows permanently deleted in raw table: " + count);
                 }
                 notifyIfNotDefault = false;
                 break;
+            }
 
             case SMS_STATUS_PENDING:
                 if (selectionBySubIds == null) {
