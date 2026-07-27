@@ -333,6 +333,48 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
+    public void testRawTableDelete_unauthorizedSubscription() throws Exception {
+        int subId = 1;
+        // Associate subId 1 with user.
+        List<SubscriptionInfo> subList = new ArrayList<>();
+        subList.add(new SubscriptionInfo.Builder().setId(subId).build());
+        doReturn(subList).when(mSubscriptionManager)
+                .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+
+        // Insert raw message.
+        ContentValues values = getFakeRawValue();
+        values.put(Telephony.Sms.SUBSCRIPTION_ID, subId);
+        Uri insertedUri = mContentResolver.insert(mRawUri, values);
+        assertNotNull(insertedUri);
+
+        // Mock SubscriptionManager to return empty list of subscriptions for the user,
+        // making the user unauthorized for the subId 1.
+        doReturn(new ArrayList<>()).when(mSubscriptionManager)
+                .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+
+        // Attempt to delete. It should return 0 rows deleted.
+        String where = "reference_number=?";
+        String[] whereArgs = {Integer.toString(mFakeRefNumber)};
+        assertEquals(0, mContentResolver.delete(mRawUri, where, whereArgs));
+
+        // Verify the row is still in the database.
+        Cursor cursor = mSmsProviderTestable.mDeOpenHelper.getReadableDatabase().query(
+                "raw", null, null, null, null, null, null);
+        assertEquals(1, cursor.getCount());
+        cursor.close();
+
+        // Attempt to delete via permanent delete. It should also return 0.
+        assertEquals(0, mContentResolver.delete(mRawUriPermanentDelete, where, whereArgs));
+
+        // Verify it is still there.
+        cursor = mSmsProviderTestable.mDeOpenHelper.getReadableDatabase().query(
+                "raw", null, null, null, null, null, null);
+        assertEquals(1, cursor.getCount());
+        cursor.close();
+    }
+
+    @Test
+    @SmallTest
     public void testQuery_withUnbalancedParentheses_returnsNull() {
         Uri testUri = Telephony.Sms.CONTENT_URI;
         String[] projection = new String[]{Telephony.Sms._ID};
