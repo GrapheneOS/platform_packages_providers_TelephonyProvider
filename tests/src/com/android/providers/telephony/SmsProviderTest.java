@@ -340,6 +340,8 @@ public class SmsProviderTest extends TestCase {
         subList.add(new SubscriptionInfo.Builder().setId(subId).build());
         doReturn(subList).when(mSubscriptionManager)
                 .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+        doReturn(true).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(subId, mMyUserHandle);
 
         // Insert raw message.
         ContentValues values = getFakeRawValue();
@@ -351,6 +353,8 @@ public class SmsProviderTest extends TestCase {
         // making the user unauthorized for the subId 1.
         doReturn(new ArrayList<>()).when(mSubscriptionManager)
                 .getSubscriptionInfoListAssociatedWithUser(mMyUserHandle);
+        doReturn(false).when(mSubscriptionManager)
+                .isSubscriptionAssociatedWithUser(subId, mMyUserHandle);
 
         // Attempt to delete. It should return 0 rows deleted.
         String where = "reference_number=?";
@@ -371,6 +375,41 @@ public class SmsProviderTest extends TestCase {
                 "raw", null, null, null, null, null, null);
         assertEquals(1, cursor.getCount());
         cursor.close();
+    }
+
+    @Test
+    @SmallTest
+    public void testRawTableInsert_nonSystemPhone_fails() {
+        mSmsProviderTestable.mIsCallerSystemOrPhone = false;
+        assertNull(mContentResolver.insert(mRawUri, getFakeRawValue()));
+    }
+
+    @Test
+    @SmallTest
+    public void testRawTableDelete_nonSystemPhone_fails() {
+        // First insert with system permission
+        mSmsProviderTestable.mIsCallerSystemOrPhone = true;
+        assertEquals(Uri.parse("content://sms/raw/1"),
+                mContentResolver.insert(mRawUri, getFakeRawValue()));
+
+        // Then attempt delete without system permission
+        mSmsProviderTestable.mIsCallerSystemOrPhone = false;
+        String where = "reference_number=?";
+        String[] whereArgs = {Integer.toString(mFakeRefNumber)};
+        assertEquals(0, mContentResolver.delete(mRawUri, where, whereArgs));
+    }
+
+    @Test
+    @SmallTest
+    public void testRawTablePermanentDelete_nonSystemPhone_fails() {
+        // First insert with system permission
+        mSmsProviderTestable.mIsCallerSystemOrPhone = true;
+        assertEquals(Uri.parse("content://sms/raw/1"),
+                mContentResolver.insert(mRawUri, getFakeRawValue()));
+
+        // Then attempt permanent delete without system permission
+        mSmsProviderTestable.mIsCallerSystemOrPhone = false;
+        assertEquals(0, mContentResolver.delete(mRawUriPermanentDelete, null, null));
     }
 
     @Test
