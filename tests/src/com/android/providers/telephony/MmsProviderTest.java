@@ -389,4 +389,22 @@ public class MmsProviderTest extends TestCase {
         org.junit.Assert.assertThrows(IllegalArgumentException.class, () ->
                 mMmsProviderTestable.query(testUri, projection, null, null, null));
     }
+
+    @Test
+    public void testInsert_unassociatedSubId_forAddrOrPartTable_isBlocked() {
+        SubscriptionManager mockSubManager = mock(SubscriptionManager.class);
+        when(context.getSystemService(SubscriptionManager.class)).thenReturn(mockSubManager);
+        when(context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE)).thenReturn(mockSubManager);
+        when(mockSubManager.isSubscriptionAssociatedWithUser(eq(1), any(UserHandle.class)))
+                .thenReturn(false);
+
+        ContentValues values = new ContentValues();
+        values.put(Telephony.Mms.SUBSCRIPTION_ID, 1);
+        values.put(Telephony.Mms.Addr.ADDRESS, "12345");
+        values.put(Telephony.Mms.Addr.TYPE, 151);
+
+        Uri addrUri = Uri.parse("content://mms/1/addr");
+        Uri resultUri = mContentResolver.insert(addrUri, values);
+        assertNull(resultUri);
+    }
 }
