@@ -32,6 +32,8 @@ public class SmsProviderTestable extends SmsProvider {
 
     protected int mLockedExceptionCountToSimulate;
 
+    protected boolean mIsCallerSystemOrPhone = true;
+
     @Override
     public boolean onCreate() {
         Log.d(TAG, "onCreate called: mDbHelper = new InMemorySmsProviderDbHelper()");
@@ -71,6 +73,11 @@ public class SmsProviderTestable extends SmsProvider {
             throw new SQLiteDatabaseLockedException();
         }
         return super.update(uri, values, selection, selectionArgs);
+    }
+
+    @Override
+    protected boolean isCallerSystemOrPhone(int uid) {
+        return mIsCallerSystemOrPhone;
     }
 
     /**

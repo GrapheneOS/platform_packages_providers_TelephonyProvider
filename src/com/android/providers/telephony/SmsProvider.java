@@ -972,6 +972,10 @@ public class SmsProvider extends ContentProvider {
                 break;
 
             case SMS_RAW_MESSAGE:
+                if (!isCallerSystemOrPhone(callerUid)) {
+                    Log.w(TAG, "insertInner: raw table insertion rejected for non-system/phone caller: " + callerPkg);
+                    return null;
+                }
                 table = "raw";
                 break;
 
@@ -1056,26 +1060,23 @@ public class SmsProvider extends ContentProvider {
                     callerPkg + ";SmsProvider.insert;" + url, false);
         }
 
+        if (initialValues == null) {
+            values = new ContentValues(1);
+        } else {
+            values = new ContentValues(initialValues);
+        }
+
         String possibleOtpMessage = null;
         if (table.equals(TABLE_SMS)) {
             boolean addDate = false;
             boolean addType = false;
 
-            // Make sure that the date and type are set
-            if (initialValues == null) {
-                values = new ContentValues(1);
+            if (!values.containsKey(Sms.DATE)) {
                 addDate = true;
+            }
+
+            if (!values.containsKey(Sms.TYPE)) {
                 addType = true;
-            } else {
-                values = new ContentValues(initialValues);
-
-                if (!initialValues.containsKey(Sms.DATE)) {
-                    addDate = true;
-                }
-
-                if (!initialValues.containsKey(Sms.TYPE)) {
-                    addType = true;
-                }
             }
 
             if (addDate) {
@@ -1143,12 +1144,6 @@ public class SmsProvider extends ContentProvider {
                 // Note: Inferring package name from UID may include unrelated package names
                 values.put(Sms.CREATOR, callerPkg);
             }
-        } else {
-            if (initialValues == null) {
-                values = new ContentValues(1);
-            } else {
-                values = initialValues;
-            }
         }
 
         // Insert subId value
@@ -1165,20 +1160,19 @@ public class SmsProvider extends ContentProvider {
         }
 
 
-        if (table.equals(TABLE_SMS)) {
-            // Get destination address from values
-            String address = "";
-            if (values.containsKey(Sms.ADDRESS)) {
-                address = values.getAsString(Sms.ADDRESS);
-            }
+        // Get destination address from values
+        String address = "";
+        if (values.containsKey(Sms.ADDRESS)) {
+            address = values.getAsString(Sms.ADDRESS);
+        }
 
-            if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
-                    && !TelephonyPermissions.checkSubscriptionAssociatedWithUser(getContext(),
-                    subId, callerUserHandle, address)) {
-                TelephonyUtils.showSwitchToManagedProfileDialogIfAppropriate(getContext(),
-                        subId, callerUid, callerPkg);
-                return null;
-            }
+        if (subId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                && !TelephonyPermissions.checkSubscriptionAssociatedWithUser(getContext(),
+                subId, callerUserHandle, address)) {
+            Log.w(TAG, "insertInner: subscription check failed for table " + table + ", subId " + subId);
+            TelephonyUtils.showSwitchToManagedProfileDialogIfAppropriate(getContext(),
+                    subId, callerUid, callerPkg);
+            return null;
         }
 
         rowID = db.insert(table, "body", values);
@@ -1511,6 +1505,10 @@ public class SmsProvider extends ContentProvider {
                 break;
 
             case SMS_RAW_MESSAGE: {
+                if (!isCallerSystemOrPhone(callerUid)) {
+                    Log.w(TAG, "deleteInternal: raw table deletion rejected for non-system/phone caller: " + callingPackage);
+                    return 0;
+                }
                 final long rawToken = Binder.clearCallingIdentity();
                 String rawFilter = null;
                 try {
@@ -1535,6 +1533,10 @@ public class SmsProvider extends ContentProvider {
             }
 
             case SMS_RAW_MESSAGE_PERMANENT_DELETE: {
+                if (!isCallerSystemOrPhone(callerUid)) {
+                    Log.w(TAG, "deleteInternal: raw table permanent deletion rejected for non-system/phone caller: " + callingPackage);
+                    return 0;
+                }
                 final long rawToken = Binder.clearCallingIdentity();
                 String rawFilter = null;
                 try {
@@ -2108,5 +2110,10 @@ public class SmsProvider extends ContentProvider {
             Binder.restoreCallingIdentity(identityToken);
         }
         return null;
+    }
+
+    @VisibleForTesting
+    protected boolean isCallerSystemOrPhone(int uid) {
+        return TelephonyPermissions.isSystemOrPhone(uid);
     }
 }
