@@ -212,6 +212,7 @@ public class MmsProvider extends ContentProvider {
             String selection, String[] selectionArgs, String sortOrder) {
         long startTime = SystemClock.elapsedRealtime();
         Cursor cursor = null;
+        boolean success = false;
         try {
             cursor = queryInternal(
                     uri, projection, selection, selectionArgs, sortOrder);
@@ -225,6 +226,7 @@ public class MmsProvider extends ContentProvider {
                     ProviderMetricsLogger.TARGET_URI_MMS,
                     startTime,
                     count);
+            success = true;
         } catch (SQLiteDatabaseLockedException e) { // Lock
             ProviderMetricsLogger.logDbLockContention(getContext(),
                     ProviderMetricsLogger.OPERATION_QUERY, ProviderMetricsLogger.TARGET_URI_MMS);
@@ -233,6 +235,11 @@ public class MmsProvider extends ContentProvider {
             Log.e("ProviderMetrics", "Database operation failed", e);
             ProviderUtil.logRunningTelephonyProviderProcesses(getContext());
             throw e;
+        } finally {
+            if (!success && cursor != null) {
+                cursor.close();
+                cursor = null;
+            }
         }
         return cursor;
     }
