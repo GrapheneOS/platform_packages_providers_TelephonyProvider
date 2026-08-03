@@ -1,0 +1,12 @@
+package: "com.android.providers.telephony.flags"
+container: "system"
+
+flag {
+    name: "enable_wal_for_mms_sms_db"
+    namespace: "telephony"
+    description: "Enable SQLite Write-Ahead Logging (WAL) for mmssms.db"
+    bug: "498237204"
+    metadata {
+        purpose: PURPOSE_BUGFIX
+    }
+}

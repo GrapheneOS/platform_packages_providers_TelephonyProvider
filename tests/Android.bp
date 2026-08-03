@@ -16,6 +16,8 @@ android_test {
         "telephony_flags_core_java_lib",
         "telephonyprovider-protos",
         "telephonyprovider-proto-lite",
+        "telephonyprovider_flags_java_lib",
+        "flag-junit",
     ],
     libs: [
         "android.test.runner.stubs.system",

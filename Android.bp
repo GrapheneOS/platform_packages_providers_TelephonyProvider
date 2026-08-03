@@ -20,6 +20,7 @@ android_app {
         "android-common",
         "telephonyprovider-protos",
         "telephonyprovider-proto-lite",
+        "telephonyprovider_flags_java_lib",
     ],
     generate_product_characteristics_rro: true,
     manifest: "AndroidManifest.xml",
@@ -39,6 +40,7 @@ android_app {
         "android-common",
         "telephonyprovider-protos",
         "telephonyprovider-proto-lite",
+        "telephonyprovider_flags_java_lib",
     ],
     generate_product_characteristics_rro: true,
     overrides: ["TelephonyProvider"],
@@ -63,4 +65,16 @@ filegroup {
     srcs: [
         "src/**/*.java",
     ],
+}
+
+aconfig_declarations {
+    name: "telephonyprovider_flags",
+    package: "com.android.providers.telephony.flags",
+    container: "system",
+    srcs: ["telephonyprovider_flags.aconfig"],
+}
+
+java_aconfig_library {
+    name: "telephonyprovider_flags_java_lib",
+    aconfig_declarations: "telephonyprovider_flags",
 }

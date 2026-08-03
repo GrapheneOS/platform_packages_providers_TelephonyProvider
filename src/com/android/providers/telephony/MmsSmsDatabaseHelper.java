@@ -17,6 +17,7 @@
 package com.android.providers.telephony;
 
 import static com.android.providers.telephony.SmsProvider.NO_ERROR_CODE;
+import static com.android.providers.telephony.flags.Flags.enableWalForMmsSmsDb;
 
 import android.annotation.NonNull;
 import android.content.BroadcastReceiver;
@@ -72,6 +73,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * A {@link SQLiteOpenHelper} that handles DB management of SMS and MMS tables.
  *
@@ -415,7 +417,10 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
         mContext = context;
         // Memory optimization - close idle connections after 30s of inactivity
         setIdleConnectionTimeout(IDLE_CONNECTION_TIMEOUT_MS);
-        setWriteAheadLoggingEnabled(false);
+        // Enable Write-Ahead Logging (WAL) to resolve lock contention
+        // (SQLITE_BUSY / SQLiteDatabaseLockedException) by allowing
+        // concurrent database reads while write transactions are active.
+        setWriteAheadLoggingEnabled(enableWalForMmsSmsDb());
         try {
             PhoneFactory.addLocalLog(TAG, 64);
         } catch (IllegalArgumentException e) {
