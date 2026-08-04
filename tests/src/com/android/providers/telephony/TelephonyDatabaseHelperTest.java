@@ -854,8 +854,9 @@ public final class TelephonyDatabaseHelperTest extends TelephonyTestBase {
 
     @Test
     public void databaseHelperOnDowngrade_dropTable() throws Exception {
-        Log.d(TAG, "databaseHelperOnUpgrade_hasIsSatelliteProvisionedField");
-        replaceInstance(TelephonyProvider.class, "s_apnSourceServiceExists", null, false);
+        Log.d(TAG, "databaseHelperOnDowngrade_dropTable");
+        // Set to true to prevent loading APNs from XML during DB creation/upgrade in this test.
+        replaceInstance(TelephonyProvider.class, "s_apnSourceServiceExists", null, true);
         // (5 << 16 | 6) is the first upgrade trigger in onUpgrade
         SQLiteDatabase db = mInMemoryDbHelper.getWritableDatabase();
         mHelper.onUpgrade(db, (4 << 16), TelephonyProvider.getVersion(mContext));
