@@ -21,10 +21,13 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
 
+import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.platform.test.annotations.EnableFlags;
+import android.platform.test.flag.junit.SetFlagsRule;
 import android.provider.BaseColumns;
 import android.provider.Telephony;
 import android.provider.Telephony.Mms;
@@ -37,20 +40,27 @@ import android.util.Log;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import junit.framework.TestCase;
+import com.android.providers.telephony.flags.Flags;
 
+import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.junit.runners.JUnit4;
 
 import java.util.Arrays;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 @RunWith(JUnit4.class)
 public class MmsSmsDatabaseHelperTest {
     private static final String TAG = MmsSmsDatabaseHelperTest.class.getSimpleName();
     // 40 is the first upgrade trigger in onUpgrade
     private static final int BASE_DATABASE_VERSION = 40;
+
+    @Rule
+    public final SetFlagsRule mSetFlagsRule = new SetFlagsRule();
 
     private Context mContext;
     private MmsSmsDatabaseHelper mMmsSmsDatabaseHelper;
@@ -64,6 +74,14 @@ public class MmsSmsDatabaseHelperTest {
         mInMemoryDbHelper = new InMemoryMmsSmsDatabaseHelper();
 
         doReturn(false).when(mContext).isCredentialProtectedStorage();
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        if (mMmsSmsDatabaseHelper != null) {
+            mMmsSmsDatabaseHelper.close();
+        }
+        mContext.deleteDatabase(MmsSmsDatabaseHelper.DATABASE_NAME);
     }
 
     @Test
@@ -201,6 +219,101 @@ public class MmsSmsDatabaseHelperTest {
             }
         }
         assertTrue("Index pduThreadIdReadDateIndex should exist in new DB", indexExists);
+    }
+
+    @Test
+    @EnableFlags(Flags.FLAG_ENABLE_WAL_FOR_MMS_SMS_DB)
+    public void testConcurrentReadWriteWithWal() throws Exception {
+        Log.d(TAG, "testConcurrentReadWriteWithWal");
+
+        // Ensure database is created and insert a dummy row for querying
+        SQLiteDatabase dbSetup = mMmsSmsDatabaseHelper.getWritableDatabase();
+        ContentValues cv = new ContentValues();
+        cv.put(Telephony.Threads._ID, 12345);
+        cv.put(Telephony.Threads.RECIPIENT_IDS, "1");
+        dbSetup.insert(MmsSmsProvider.TABLE_THREADS, null, cv);
+
+        final CountDownLatch writeStarted = new CountDownLatch(1);
+        final CountDownLatch readFinished = new CountDownLatch(1);
+        final long[] readDuration = new long[1];
+        final Throwable[] readError = new Throwable[1];
+
+        // Thread A: Starts a write transaction, performs a write, and holds it until Thread B finishes reading
+        Thread threadA = new Thread(() -> {
+            SQLiteDatabase dbWrite = mMmsSmsDatabaseHelper.getWritableDatabase();
+            dbWrite.beginTransaction();
+            try {
+                // Perform a dummy write to upgrade to a write lock
+                ContentValues values = new ContentValues();
+                values.put(Telephony.Threads.SNIPPET, "lock-test");
+                dbWrite.update(MmsSmsProvider.TABLE_THREADS, values, "_id=12345", null);
+
+                writeStarted.countDown();
+                // Wait for Thread B to finish its read query instead of sleeping
+                readFinished.await(5, TimeUnit.SECONDS);
+                dbWrite.setTransactionSuccessful();
+            } catch (Exception e) {
+                Log.e(TAG, "Error in Thread A", e);
+            } finally {
+                dbWrite.endTransaction();
+            }
+        });
+
+        // Thread B: Attempts to read after Thread A starts
+        Thread threadB = new Thread(() -> {
+            boolean started = false;
+            try {
+                // Wait for Thread A to start its transaction
+                started = writeStarted.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                readError[0] = e;
+                readFinished.countDown();
+                return;
+            }
+
+            if (!started) {
+                readError[0] = new AssertionError(
+                        "Thread A failed to start transaction within timeout");
+                readFinished.countDown();
+                return;
+            }
+
+            try {
+                long startTime = System.currentTimeMillis();
+                SQLiteDatabase dbRead = mMmsSmsDatabaseHelper.getReadableDatabase();
+
+                // Query threads table
+                try (Cursor cursor = dbRead.query(MmsSmsProvider.TABLE_THREADS,
+                        new String[]{"_id"}, "_id=12345", null, null, null, null)) {
+                    if (cursor != null) {
+                        cursor.getCount(); // Force evaluation
+                    }
+                }
+                readDuration[0] = System.currentTimeMillis() - startTime;
+            } catch (Throwable e) {
+                readError[0] = e;
+            } finally {
+                readFinished.countDown();
+            }
+        });
+
+        threadA.start();
+        threadB.start();
+
+        // Wait for Thread B to finish
+        assertTrue("Thread B query timed out", readFinished.await(5, TimeUnit.SECONDS));
+        threadA.join(3000);
+
+        if (readError[0] != null) {
+            throw new AssertionError("Thread B failed with error", readError[0]);
+        }
+
+        long duration = readDuration[0];
+        Log.d(TAG, "Thread B query duration: " + duration + " ms");
+
+        // Assert that the concurrent read completed in less than 500ms (instant success)
+        assertTrue("Thread B query took too long (" + duration + " ms), lock contention occurred",
+                duration < 500);
     }
 
     /**
