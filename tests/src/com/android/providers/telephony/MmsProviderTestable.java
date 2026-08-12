@@ -21,9 +21,15 @@ import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_PART_T
 import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_PDU_TABLE_STR;
 import static com.android.providers.telephony.MmsSmsDatabaseHelper.CREATE_RATE_TABLE_STR;
 
+import android.content.ContentValues;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.net.Uri;
+import android.provider.Telephony;
+import android.provider.Telephony.Mms;
 import android.util.Log;
+
+import com.google.android.mms.pdu.PduHeaders;
 
 /**
  * A subclass of MmsProvider used for testing on an in-memory database
@@ -36,6 +42,27 @@ public class MmsProviderTestable extends MmsProvider {
         Log.d(TAG, "onCreate called: mDbHelper = new InMemoryMmsProviderDbHelper()");
         mOpenHelper = new InMemoryMmsProviderDbHelper();
         return true;
+    }
+
+    @Override
+    public Uri insert(Uri uri, ContentValues values) {
+        if (values != null && values.containsKey(Telephony.CanonicalAddressesColumns.ADDRESS)
+                && values.containsKey(Telephony.Mms.THREAD_ID)) {
+            ContentValues filteredValues = new ContentValues(values);
+            filteredValues.remove(Telephony.CanonicalAddressesColumns.ADDRESS);
+            return super.insert(uri, filteredValues);
+        }
+        return super.insert(uri, values);
+    }
+
+    @Override
+    public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+        if (values != null && values.containsKey(Telephony.CanonicalAddressesColumns.ADDRESS)) {
+            ContentValues filteredValues = new ContentValues(values);
+            filteredValues.remove(Telephony.CanonicalAddressesColumns.ADDRESS);
+            return super.update(uri, filteredValues, selection, selectionArgs);
+        }
+        return super.update(uri, values, selection, selectionArgs);
     }
 
     // close mDbHelper database object
@@ -66,6 +93,13 @@ public class MmsProviderTestable extends MmsProvider {
             db.execSQL(CREATE_PART_TABLE_STR);
             db.execSQL(CREATE_RATE_TABLE_STR);
             db.execSQL(CREATE_DRM_TABLE_STR);
+            db.execSQL("CREATE VIEW IF NOT EXISTS " + VIEW_PDU_RESTRICTED + " AS "
+                    + "SELECT * FROM " + TABLE_PDU + " WHERE "
+                    + "(" + Mms.MESSAGE_BOX + "=" + Mms.MESSAGE_BOX_INBOX
+                    + " OR "
+                    + Mms.MESSAGE_BOX + "=" + Mms.MESSAGE_BOX_SENT + ")"
+                    + " AND "
+                    + "(" + Mms.MESSAGE_TYPE + "!=" + PduHeaders.MESSAGE_TYPE_NOTIFICATION_IND + ");");
         }
 
         @Override
