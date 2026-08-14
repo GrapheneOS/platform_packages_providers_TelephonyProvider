@@ -22,6 +22,9 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.net.Uri;
 import android.util.Log;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
 /**
  * A subclass of SmsProvider used for testing on an in-memory database
  */
@@ -33,6 +36,25 @@ public class SmsProviderTestable extends SmsProvider {
     protected int mLockedExceptionCountToSimulate;
 
     protected boolean mIsCallerSystemOrPhone = true;
+
+    public CountDownLatch mScheduleOtpCheckLatch;
+
+    @Override
+    protected void scheduleOtpCheck(Uri uri, String text) {
+        CountDownLatch latch = mScheduleOtpCheckLatch;
+        if (latch != null) {
+            new Thread(() -> {
+                try {
+                    latch.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                super.scheduleOtpCheck(uri, text);
+            }).start();
+        } else {
+            super.scheduleOtpCheck(uri, text);
+        }
+    }
 
     @Override
     public boolean onCreate() {
