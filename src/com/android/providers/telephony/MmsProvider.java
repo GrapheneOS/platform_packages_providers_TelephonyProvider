@@ -849,6 +849,10 @@ public class MmsProvider extends ContentProvider {
                 return null;
             }
 
+            // Delete any orphaned parts that might exist with this ID
+            deleteParts(getContext(), db, Part.MSG_ID + " = ?",
+                    new String[] { String.valueOf(rowId) });
+
             if (Flags.secureAccessToRestrictedRcsMessages() && table == TABLE_PDU) {
                 ReadRestrictionStatsLogger.getInstance().onMessageInserted(
                     ReadRestrictionStatsLogger.ContentProvider.MMS,
