@@ -375,10 +375,7 @@ public class TelephonyBackupAgentTest extends AndroidTestCase {
     }
 
     private String serializeRestrictedField(boolean isReadRestricted) {
-      if(Flags.secureAccessToRestrictedRcsMessages()) {
         return ",\"restricted\":\"" + (isReadRestricted ? "1" : "0") + "\"";
-      }
-      return "";
     }
 
     @Override
@@ -424,9 +421,7 @@ public class TelephonyBackupAgentTest extends AndroidTestCase {
         smsRow.put(Telephony.Sms.TYPE, String.valueOf(type));
         smsRow.put(Telephony.Sms.THREAD_ID, threadId);
         smsRow.put(Telephony.Sms.READ, read ? "1" : "0");
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            smsRow.put(Telephony.ReadRestriction.RESTRICTED, isReadRestricted ? "1" : "0");
-        }
+        smsRow.put(Telephony.ReadRestriction.RESTRICTED, isReadRestricted ? "1" : "0");
         smsRow.put(Telephony.Sms.TRANSACTION_ID, transactionId);
 
         return smsRow;
@@ -459,9 +454,7 @@ public class TelephonyBackupAgentTest extends AndroidTestCase {
         }
         mmsRow.put(Telephony.Mms.THREAD_ID, threadId);
         mmsRow.put(Telephony.Mms.READ, read ? "1" : "0");
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            mmsRow.put(Telephony.ReadRestriction.RESTRICTED, isReadRestricted ? "1" : "0");
-        }
+        mmsRow.put(Telephony.ReadRestriction.RESTRICTED, isReadRestricted ? "1" : "0");
 
         final Uri partUri = Telephony.Mms.CONTENT_URI.buildUpon().appendPath(String.valueOf(id)).
                 appendPath("part").build();

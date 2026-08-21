@@ -232,7 +232,7 @@ public class MmsSmsProvider extends ContentProvider {
 
         // Append read restriction clause to the query if the caller can't read restricted messages.
         String smsQueryReadRestrictionClause =
-                Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages
+                !canReadRestrictedMessages
                         ? (" AND " + getRestrictedTextSearchQueryWhereClause(smsTable)) : "";
 
         String smsOtpClause = !TextUtils.isEmpty(otpFilter) ? " AND " + otpFilter + " " : "";
@@ -259,7 +259,7 @@ public class MmsSmsProvider extends ContentProvider {
 
         // Append read restriction clause to the query if the caller can't read restricted messages.
         String mmsQueryReadRestrictionClause =
-                Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages
+                !canReadRestrictedMessages
                         ? (" AND " + getRestrictedTextSearchQueryWhereClause(pduTable)) : "";
         String mmsSubIdClause = !TextUtils.isEmpty(selectionBySubIds)
                 ? " AND " + pduTable + "." + selectionBySubIds.replace("'", "") + " " : "";
@@ -635,7 +635,7 @@ public class MmsSmsProvider extends ContentProvider {
                     return emptyCursor;
                 }
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
-                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                if (!canReadRestrictedMessages) {
                     selection = DatabaseUtils.concatenateWhere(selection,
                     CanonicalAddressesColumns.READ_RESTRICTION + " & "+
                     ReadRestrictionValues.READ_RESTRICTION_RESTRICTED + " = 0");
@@ -659,7 +659,7 @@ public class MmsSmsProvider extends ContentProvider {
                     return emptyCursor;
                 }
                 selection = DatabaseUtils.concatenateWhere(selection, selectionBySubIds);
-                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                if (!canReadRestrictedMessages) {
                     selection = DatabaseUtils.concatenateWhere(selection,
                     CanonicalAddressesColumns.READ_RESTRICTION + " & " +
                     ReadRestrictionValues.READ_RESTRICTION_RESTRICTED + " = 0");
@@ -673,15 +673,10 @@ public class MmsSmsProvider extends ContentProvider {
                         sortOrder);
                 break;
             case URI_SEARCH_SUGGEST: {
-                if(Flags.secureAccessToRestrictedRcsMessages()) {
-                    if (!SmsApplication.isDefaultSmsApplication(getContext(), callingPackage)) {
-                        throw new UnsupportedOperationException(
-                                "URI_SEARCH_SUGGEST is not supported for non-default SMS app");
-                    }
+                if (!SmsApplication.isDefaultSmsApplication(getContext(), callingPackage)) {
+                    throw new UnsupportedOperationException(
+                            "URI_SEARCH_SUGGEST is not supported for non-default SMS app");
                 }
-                // Although the Flags.secureAccessToRestrictedRcsMessages() check above should
-                // restrict untrusted apps, this OTP filter check is performed unconditionally as
-                // a safety measure to ensure security even if the flag is disabled.
                 if (!TextUtils.isEmpty(otpFilter)) {
                     return emptyCursor;
                 }
@@ -904,12 +899,10 @@ public class MmsSmsProvider extends ContentProvider {
                 ContentValues contentValues = new ContentValues(1);
                 contentValues.put(CanonicalAddressesColumns.ADDRESS, refinedAddress);
                 contentValues.put(CanonicalAddressesColumns.SUBSCRIPTION_ID, subId);
-                if (Flags.secureAccessToRestrictedRcsMessages()) {
-                    // New canonical addresses should be restricted by default. They become
-                    // unrestricted when any thread that they belong to becomes unrestricted.
-                    contentValues.put(CanonicalAddressesColumns.READ_RESTRICTION,
-                            ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
-                }
+                // New canonical addresses should be restricted by default. They become
+                // unrestricted when any thread that they belong to becomes unrestricted.
+                contentValues.put(CanonicalAddressesColumns.READ_RESTRICTION,
+                        ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
 
                 db = mOpenHelper.getWritableDatabase();
                 retVal = db.insert("canonical_addresses",
@@ -1004,12 +997,10 @@ public class MmsSmsProvider extends ContentProvider {
             values.put(Threads.TYPE, Threads.BROADCAST_THREAD);
         }
         values.put(ThreadsColumns.MESSAGE_COUNT, 0);
-        if(Flags.secureAccessToRestrictedRcsMessages()) {
-            // New threads are created as restricted by default. They can be downgraded to
-            // unrestricted when an unrestricted message is inserted in the thread.
-            values.put(ThreadsColumns.READ_RESTRICTION,
-                    ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
-        }
+        // New threads are created as restricted by default. They can be downgraded to
+        // unrestricted when an unrestricted message is inserted in the thread.
+        values.put(ThreadsColumns.READ_RESTRICTION,
+                ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
 
         long result = mOpenHelper.getWritableDatabase().insert(TABLE_THREADS, null, values);
         Log.d(LOG_TAG, "insertThread: created new thread_id " + result +
@@ -1032,20 +1023,16 @@ public class MmsSmsProvider extends ContentProvider {
      */
     private static Cursor getThreads(SQLiteDatabase db, String recipientIds,
             boolean canReadRestrictedMessages) {
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            final String[] projection = new String[] {ThreadsColumns._ID};
-            final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
-            configureStrictQueryBuilder(qb);
-            qb.setTables(TABLE_THREADS);
-            qb.appendWhereStandalone(ThreadsColumns.RECIPIENT_IDS + " = ?");
-            if (!canReadRestrictedMessages) {
-                ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
-                    canReadRestrictedMessages);
-            }
-            return qb.query(db, projection, null, new String[] { recipientIds }, null, null, null);
-        } else {
-            return db.rawQuery(THREAD_QUERY, new String[] { recipientIds });
+        final String[] projection = new String[] {ThreadsColumns._ID};
+        final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+        configureStrictQueryBuilder(qb);
+        qb.setTables(TABLE_THREADS);
+        qb.appendWhereStandalone(ThreadsColumns.RECIPIENT_IDS + " = ?");
+        if (!canReadRestrictedMessages) {
+            ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
+                canReadRestrictedMessages);
         }
+        return qb.query(db, projection, null, new String[] { recipientIds }, null, null, null);
     }
 
     /**
@@ -1137,7 +1124,7 @@ public class MmsSmsProvider extends ContentProvider {
             if (cursor.getCount() == 0) {
                 // If the caller doesn't have permission to access a restricted thread, or the
                 // thread doesn't exist, don't allow them to create a new thread.
-                if (Flags.secureAccessToRestrictedRcsMessages() && !canReadRestrictedMessages) {
+                if (!canReadRestrictedMessages) {
                     return cursor;
                 }
 
@@ -1218,19 +1205,15 @@ public class MmsSmsProvider extends ContentProvider {
         final String table = TextUtils.isEmpty(otpFilter)
                 ? TABLE_THREADS
                 : getOtpRedactedThreadsTable(otpFilter);
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
-            configureStrictQueryBuilder(qb);
-            qb.setTables(table);
-            if (!canReadRestrictedMessages) {
-                ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
-                        canReadRestrictedMessages);
-            }
-            return qb.query(mOpenHelper.getReadableDatabase(), projection, selection, selectionArgs,
-                    null, null, " date DESC");
+        final SQLiteQueryBuilder qb = new SQLiteQueryBuilder();
+        configureStrictQueryBuilder(qb);
+        qb.setTables(table);
+        if (!canReadRestrictedMessages) {
+            ReadRestriction.appendReadRestrictionToQuery(qb, TABLE_THREADS,
+                    canReadRestrictedMessages);
         }
-        return mOpenHelper.getReadableDatabase().query(table, projection,
-                selection, selectionArgs, null, null, " date DESC");
+        return qb.query(mOpenHelper.getReadableDatabase(), projection, selection, selectionArgs,
+                null, null, " date DESC");
     }
 
     /**
@@ -1806,10 +1789,8 @@ public class MmsSmsProvider extends ContentProvider {
 
         // The delete operation is already restricted to WRITE_SMS permission, so we don't need
         // further restriction for deleting restricted messages.
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, selection,
-                    /* sortOrder= */ null, LOG_TAG);
-        }
+        SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, selection,
+                /* sortOrder= */ null, LOG_TAG);
 
         SQLiteDatabase db = mOpenHelper.getWritableDatabase();
         String debugMessage = getCallingPackage() + ";MmsSmsProvider.delete;" + uri;
@@ -1951,12 +1932,10 @@ public class MmsSmsProvider extends ContentProvider {
                 if (SubscriptionManager.isValidSubscriptionId(defaultSmsSubId)) {
                     values.put(CanonicalAddressesColumns.SUBSCRIPTION_ID, defaultSmsSubId);
                 }
-                if (Flags.secureAccessToRestrictedRcsMessages()) {
-                    // New canonical addresses should be restricted by default. They become
-                    // unrestricted when any thread that they belong to becomes unrestricted.
-                    values.put(CanonicalAddressesColumns.READ_RESTRICTION,
-                            ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
-                }
+                // New canonical addresses should be restricted by default. They become
+                // unrestricted when any thread that they belong to becomes unrestricted.
+                values.put(CanonicalAddressesColumns.READ_RESTRICTION,
+                        ReadRestrictionValues.READ_RESTRICTION_RESTRICTED);
             }
 
             long rowId = db.insert(TABLE_CANONICAL_ADDRESSES, null, values);
@@ -2058,8 +2037,7 @@ public class MmsSmsProvider extends ContentProvider {
                 String finalSelection = TextUtils.isEmpty(selection)
                         ? extraSelection : extraSelection + " AND " + selection;
 
-                if (Flags.secureAccessToRestrictedRcsMessages()
-                        && values.containsKey(CanonicalAddressesColumns.READ_RESTRICTION)) {
+                if (values.containsKey(CanonicalAddressesColumns.READ_RESTRICTION)) {
                     throw new UnsupportedOperationException(
                             "Updating read_restriction column is not supported.");
                 }

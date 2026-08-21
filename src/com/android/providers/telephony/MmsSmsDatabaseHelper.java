@@ -1203,10 +1203,8 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
                    "  WHERE _id = OLD.thread_id; " +
                    "END;");
 
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_PDU_TRIGGER);
-            db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_PDU_TRIGGER);
-        }
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_PDU_TRIGGER);
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_PDU_TRIGGER);
     }
 
     // N.B.: Whenever the columns here are changed, the columns in
@@ -1390,10 +1388,8 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
         // Updates threads table whenever a message is added to sms.
         createSmsUpdateThreadOnInsertTrigger(db);
 
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_SMS_TRIGGER);
-            db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_SMS_TRIGGER);
-        }
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_INSERT_SMS_TRIGGER);
+        db.execSQL(UPDATE_THREAD_READ_RESTRICTION_ON_UPDATE_SMS_TRIGGER);
 
         // Updates threads table whenever a message in sms is updated.
         createSmsUpdateThreadDateSubjectOnUpdateTrigger(db);
@@ -1472,9 +1468,7 @@ public class MmsSmsDatabaseHelper extends SQLiteOpenHelper {
                    "  WHERE _id = NEW.thread_id; " +
                    "END;");
 
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            db.execSQL(UPDATE_CANONICAL_ADDRESS_ON_THREAD_RESTRICTION_CHANGE_TRIGGER);
-        }
+        db.execSQL(UPDATE_CANONICAL_ADDRESS_ON_THREAD_RESTRICTION_CHANGE_TRIGGER);
     }
 
     @Override
