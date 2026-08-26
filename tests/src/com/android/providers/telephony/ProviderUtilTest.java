@@ -256,14 +256,12 @@ public class ProviderUtilTest {
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canReadRestrictedMessages_systemUid_returnsTrue() {
         assertThat(ProviderUtil.canReadRestrictedMessages(mContext, mContext.getPackageName(),
                 Process.SYSTEM_UID)).isTrue();
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canReadRestrictedMessages_packageNoAppOpGranted_returnsFalse() {
         when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_READ_RESTRICTED_MESSAGES,
                 EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
@@ -274,7 +272,6 @@ public class ProviderUtilTest {
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canReadRestrictedMessages_packageWithAppOpGranted_returnsTrue() {
         when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_READ_RESTRICTED_MESSAGES,
                 EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
@@ -284,26 +281,15 @@ public class ProviderUtilTest {
                 EXAMPLE_PACKAGE_UID)).isTrue();
     }
 
-    @Test
-    @DisableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
-    public void canReadRestrictedMessages_packageWithAppOpGranted_flagDisabled_returnsTrue() {
-        when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_READ_RESTRICTED_MESSAGES,
-                EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
-                    AppOpsManager.MODE_ALLOWED);
 
-        assertThat(ProviderUtil.canReadRestrictedMessages(mContext, EXAMPLE_PACKAGE_NAME,
-                EXAMPLE_PACKAGE_UID)).isTrue();
-    }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canWriteRestrictedMessages_systemUid_returnsTrue() {
         assertThat(ProviderUtil.canWriteRestrictedMessages(mContext, mContext.getPackageName(),
                 Process.SYSTEM_UID)).isTrue();
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canWriteRestrictedMessages_packageNoAppOpGranted_returnsTrue() {
         when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_WRITE_RESTRICTED_MESSAGES,
                 EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
@@ -314,7 +300,6 @@ public class ProviderUtilTest {
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void canWriteRestrictedMessages_packageWithAppOpGranted_returnsTrue() {
         when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_WRITE_RESTRICTED_MESSAGES,
                 EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
@@ -324,16 +309,7 @@ public class ProviderUtilTest {
                 EXAMPLE_PACKAGE_UID)).isTrue();
     }
 
-    @Test
-    @DisableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
-    public void canWriteRestrictedMessages_flagDisabled_packageWithAppOpGranted_returnsTrue() {
-        when(mAppOpsManager.noteOpNoThrow(AppOpsManager.OP_WRITE_RESTRICTED_MESSAGES,
-                EXAMPLE_PACKAGE_UID, EXAMPLE_PACKAGE_NAME, null, null)).thenReturn(
-                    AppOpsManager.MODE_ALLOWED);
 
-        assertThat(ProviderUtil.canWriteRestrictedMessages(mContext, EXAMPLE_PACKAGE_NAME,
-                EXAMPLE_PACKAGE_UID)).isTrue();
-    }
 
     @Test
     public void allowInteractWithEntryOfSubId() {

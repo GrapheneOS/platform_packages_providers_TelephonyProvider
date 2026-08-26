@@ -236,10 +236,7 @@ public class SmsProvider extends ContentProvider {
      * @return the table/view name of the "sms" data
      */
     public static String getSmsTable(boolean accessRestricted) {
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            return accessRestricted ? VIEW_SMS_RESTRICTED : VIEW_SMS_ALL;
-        }
-        return accessRestricted ? VIEW_SMS_RESTRICTED : TABLE_SMS;
+        return accessRestricted ? VIEW_SMS_RESTRICTED : VIEW_SMS_ALL;
     }
 
     @RequiresPermission(Manifest.permission.INTERACT_ACROSS_USERS)
@@ -315,9 +312,7 @@ public class SmsProvider extends ContentProvider {
             }
         }
 
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            SqlQueryChecker.checkQueryForForbiddenColumns(projectionIn, selection, sort, TAG);
-        }
+        SqlQueryChecker.checkQueryForForbiddenColumns(projectionIn, selection, sort, TAG);
 
         final boolean canReadRestrictedMessages = ProviderUtil.canReadRestrictedMessages(
                 getContext(), getCallingPackage(), callingUid);
@@ -336,8 +331,7 @@ public class SmsProvider extends ContentProvider {
         // Generate the body of the query.
         int match = sURLMatcher.match(url);
 
-        if (Flags.secureAccessToRestrictedRcsMessages()
-                && isAccessingPotentiallyRestrictedMessages(match)) {
+        if (isAccessingPotentiallyRestrictedMessages(match)) {
             ReadRestrictionStatsLogger.getInstance().onRestrictedMessagesQueried(
                     ReadRestrictionStatsLogger.ContentProvider.SMS, callingUid,
                     canReadRestrictedMessages);
@@ -629,11 +623,7 @@ public class SmsProvider extends ContentProvider {
     }
 
     private static void appendWhere(SQLiteQueryBuilder qb, String where) {
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            qb.appendWhereStandalone(where);
-        } else {
-            qb.appendWhere(where);
-        }
+        qb.appendWhereStandalone(where);
     }
 
     private SQLiteOpenHelper getDBOpenHelper(int match) {
@@ -1094,12 +1084,10 @@ public class SmsProvider extends ContentProvider {
                 values.put(Sms.TYPE, Integer.valueOf(type));
             }
 
-            if (Flags.secureAccessToRestrictedRcsMessages()) {
-                final boolean canWriteRestrictedMessages = ProviderUtil.canWriteRestrictedMessages(
-                        getContext(), callerPkg, callerUid);
-                ReadRestriction.setReadRestrictionValueOnInsert(getContext(), values, callerPkg,
-                        canWriteRestrictedMessages);
-            }
+            final boolean canWriteRestrictedMessages = ProviderUtil.canWriteRestrictedMessages(
+                    getContext(), callerPkg, callerUid);
+            ReadRestriction.setReadRestrictionValueOnInsert(getContext(), values, callerPkg,
+                    canWriteRestrictedMessages);
 
             // thread_id
             Long threadId = values.getAsLong(Sms.THREAD_ID);
@@ -1200,7 +1188,7 @@ public class SmsProvider extends ContentProvider {
             db.insert(TABLE_WORDS, Telephony.MmsSms.WordsTable.INDEXED_TEXT, cv);
         }
         if (rowID > 0) {
-            if (Flags.secureAccessToRestrictedRcsMessages() && table == TABLE_SMS) {
+            if (table == TABLE_SMS) {
                 ReadRestrictionStatsLogger.getInstance().onMessageInserted(
                     ReadRestrictionStatsLogger.ContentProvider.SMS,
                     callerUid, ProviderUtil.isMessageReadRestricted(values));
@@ -1435,10 +1423,8 @@ public class SmsProvider extends ContentProvider {
 
         // The delete operation is already restricted to WRITE_SMS permission, so we don't need
         // further restriction for deleting restricted messages.
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, where,
-                    /* sortOrder= */ null, TAG);
-        }
+        SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, where,
+                /* sortOrder= */ null, TAG);
 
         String filter = "";
         if (selectionBySubIds == null && selectionByEmergencyNumbers == null) {
@@ -1761,10 +1747,8 @@ public class SmsProvider extends ContentProvider {
             ((MmsSmsDatabaseHelper) sqLiteOpenHelper).addDatabaseOpeningDebugLog(
                     callerPkg + ";SmsProvider.update;" + url, false);
         }
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, where,
-                    /* sortOrder= */ null, TAG);
-        }
+        SqlQueryChecker.checkQueryForForbiddenColumns(/* projection= */ null, where,
+                /* sortOrder= */ null, TAG);
         if (callerUid != Process.myUid() && values.containsKey(Telephony.Sms.CONTAINS_OTP)) {
             // Apps are not allowed to update the CONTAINS_OTP column directly
             values.remove(Telephony.Sms.CONTAINS_OTP);
@@ -1831,11 +1815,9 @@ public class SmsProvider extends ContentProvider {
             values.remove(Sms.CREATOR);
         }
 
-        if (Flags.secureAccessToRestrictedRcsMessages()) {
-            final boolean canWriteRestrictedMessages = ProviderUtil.canWriteRestrictedMessages(
-                        getContext(), callerPkg, callerUid);
-            ReadRestriction.setReadRestrictionValueOnUpdate(values, canWriteRestrictedMessages);
-        }
+        final boolean canWriteRestrictedMessages = ProviderUtil.canWriteRestrictedMessages(
+                    getContext(), callerPkg, callerUid);
+        ReadRestriction.setReadRestrictionValueOnUpdate(values, canWriteRestrictedMessages);
 
         // Check if the caller is a non-privileged app (not system/phone, and not default SMS app)
         // which has restricted access to the SMS provider.
@@ -1880,8 +1862,7 @@ public class SmsProvider extends ContentProvider {
 
         where = DatabaseUtils.concatenateWhere(where, extraWhere);
 
-        if (Flags.secureAccessToRestrictedRcsMessages()
-            && values.containsKey(ReadRestriction.READ_RESTRICTION_COLUMN_NAME)) {
+        if (values.containsKey(ReadRestriction.READ_RESTRICTION_COLUMN_NAME)) {
             count = ReadRestriction.performReadRestrictionDatabaseUpdate(
                 db, table, values, where, whereArgs);
             if (count > 0 && !ProviderUtil.isMessageReadRestricted(values)) {

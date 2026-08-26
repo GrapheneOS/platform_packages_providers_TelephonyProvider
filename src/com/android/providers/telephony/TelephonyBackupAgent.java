@@ -218,16 +218,8 @@ public class TelephonyBackupAgent extends BackupAgent {
             Telephony.Sms.THREAD_ID,
             Telephony.Sms.READ,
             Telephony.Sms.TRANSACTION_ID,
+            Telephony.ReadRestriction.RESTRICTED,
     };
-
-    // Columns from SMS database for backup/restore. This projection should be used when
-    // {@code Flags.secureAccessToRestrictedRcsMessages()} is enabled.
-    // TODO: b/459576374 - Remove this projection and add RESTRICTED column to the SMS_PROJECTION
-    // once the flag is fully rolled out.
-    private static final String[] SMS_PROJECTION_WITH_RESTRICTED = Stream.concat(
-            Arrays.stream(SMS_PROJECTION),
-            Stream.of(Telephony.ReadRestriction.RESTRICTED)
-    ).toArray(String[]::new);
 
     // Columns to fetch recepients of SMS.
     private static final String[] SMS_RECIPIENTS_PROJECTION = {
@@ -250,16 +242,8 @@ public class TelephonyBackupAgent extends BackupAgent {
             Telephony.Mms.THREAD_ID,
             Telephony.Mms.TRANSACTION_ID,
             Telephony.Mms.READ,
+            Telephony.ReadRestriction.RESTRICTED,
     };
-
-    // Columns from MMS database for backup/restore. This projection should be used when
-    // {@code Flags.secureAccessToRestrictedRcsMessages()} is enabled.
-    // TODO: b/459576374 -  Remove this projection and add RESTRICTED column to the MMS_PROJECTION
-    // once the flag is fully rolled out.
-    private static final String[] MMS_PROJECTION_WITH_RESTRICTED = Stream.concat(
-            Arrays.stream(MMS_PROJECTION),
-            Stream.of(Telephony.ReadRestriction.RESTRICTED)
-    ).toArray(String[]::new);
 
     // Columns from addr database for backup/restore. This database is used for fetching addresses
     // for MMS message.
@@ -526,14 +510,12 @@ public class TelephonyBackupAgent extends BackupAgent {
 
     @VisibleForTesting
     static String[] getSmsProjection() {
-        return Flags.secureAccessToRestrictedRcsMessages()
-                ? SMS_PROJECTION_WITH_RESTRICTED : SMS_PROJECTION;
+        return SMS_PROJECTION;
     }
 
     @VisibleForTesting
     static String[] getMmsProjection() {
-        return Flags.secureAccessToRestrictedRcsMessages()
-                ? MMS_PROJECTION_WITH_RESTRICTED : MMS_PROJECTION;
+        return MMS_PROJECTION;
     }
 
     @VisibleForTesting

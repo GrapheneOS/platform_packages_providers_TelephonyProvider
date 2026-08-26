@@ -53,10 +53,7 @@ public class ReadRestrictionTest {
     private Context mContext = ApplicationProvider.getApplicationContext();
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnInsert_restrictedSet_verifyRestrictedValueIsReplaced() {
         ContentValues values = createExampleContentValues();
         values.put(ReadRestriction.RESTRICTED, true);
@@ -69,27 +66,10 @@ public class ReadRestrictionTest {
         assertThat(values.containsKey(ReadRestriction.RESTRICTED)).isFalse();
     }
 
-    @Test
-    @DisableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
-    public void setReadRestrictionValueOnInsert_restrictedSet_flagDisabled_noop() {
-        ContentValues values = createExampleContentValues();
-        values.put(ReadRestriction.RESTRICTED, true);
 
-        ReadRestriction.setReadRestrictionValueOnInsert(mContext, values, TEST_PACKAGE_NAME,
-            /* canWriteRestrictedMessages= */ true);
-
-        assertThat(values.getAsBoolean(ReadRestriction.RESTRICTED)).isTrue();
-        assertThat(values.containsKey(ReadRestriction.READ_RESTRICTION_COLUMN_NAME)).isFalse();
-    }
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnInsert_restrictedNotSet_readRestrictionIsRestricted() {
         ContentValues values = createExampleContentValues();
 
@@ -102,10 +82,7 @@ public class ReadRestrictionTest {
     }
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnInsert_restrictedSetTrue_readRestrictionIsUpdated() {
         ContentValues restrictedValues = createExampleContentValues();
         restrictedValues.put(ReadRestriction.RESTRICTED, true);
@@ -119,10 +96,7 @@ public class ReadRestrictionTest {
     }
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnInsert_restrictedSetFalse_readRestrictionIsUpdated() {
         ContentValues restrictedValues = createExampleContentValues();
         restrictedValues.put(ReadRestriction.RESTRICTED, false);
@@ -137,10 +111,7 @@ public class ReadRestrictionTest {
 
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnUpdate_restrictedFalse_setsReadRestrictionToZero() {
         ContentValues values = createExampleContentValues();
         values.put(ReadRestriction.RESTRICTED, false);
@@ -153,10 +124,7 @@ public class ReadRestrictionTest {
     }
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnUpdate_cannotWriteRestrictedMessages_throwsException() {
         ContentValues values = createExampleContentValues();
         values.put(ReadRestriction.RESTRICTED, false);
@@ -167,10 +135,7 @@ public class ReadRestrictionTest {
     }
 
     @Test
-    @EnableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
+    @EnableFlags(Flags.FLAG_MESSAGE_PROMOTION)
     public void setReadRestrictionValueOnUpdate_restrictedTrue_throwsException() {
         ContentValues values = createExampleContentValues();
         values.put(ReadRestriction.RESTRICTED, true);
@@ -180,21 +145,7 @@ public class ReadRestrictionTest {
                 /* canWriteRestrictedMessages= */ true));
     }
 
-    @Test
-    @DisableFlags({
-        Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES,
-        Flags.FLAG_MESSAGE_PROMOTION
-    })
-    public void setReadRestrictionValueOnUpdate_flagDisabled_noop() {
-        ContentValues values = createExampleContentValues();
-        values.put(ReadRestriction.RESTRICTED, true);
 
-        ReadRestriction.setReadRestrictionValueOnUpdate(values,
-            /* canWriteRestrictedMessages= */ true);
-
-        assertThat(values.getAsBoolean(ReadRestriction.RESTRICTED)).isTrue();
-        assertThat(values.containsKey(ReadRestriction.READ_RESTRICTION_COLUMN_NAME)).isFalse();
-    }
 
     private ContentValues createExampleContentValues() {
         ContentValues values = new ContentValues();
