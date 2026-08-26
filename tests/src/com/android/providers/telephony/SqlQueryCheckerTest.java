@@ -85,8 +85,25 @@ public class SqlQueryCheckerTest {
                 SqlQueryChecker.checkSelection(") OR (1=1"));
         assertThrows(IllegalArgumentException.class, () ->
                 SqlQueryChecker.checkSelection("(read=1"));
-        assertThrows(IllegalArgumentException.class, () ->
-                SqlQueryChecker.checkSelection("((read=1)"));
+        assertThrows(
+                IllegalArgumentException.class, () -> SqlQueryChecker.checkSelection("((read=1)"));
+    }
+
+    @Test
+    public void testCheckQueryForForbiddenColumns_valid() {
+        String[] projection = {"_id", "body", "date"};
+        String selection = "thread_id=1";
+        String sortOrder = "date DESC";
+        SqlQueryChecker.checkQueryForForbiddenColumns(projection, selection, sortOrder, "TestTag");
+    }
+
+    @Test
+    public void testCheckQueryForForbiddenColumns_forbiddenColumn() {
+        String[] projection = {"read_restriction"};
+        assertThrows(
+                IllegalArgumentException.class,
+                () ->
+                        SqlQueryChecker.checkQueryForForbiddenColumns(
+                                projection, null, null, "TestTag"));
     }
 }
-
