@@ -95,8 +95,7 @@ public class ProviderUtil {
      * @return true if the caller is system or phone, or has the app op, false otherwise
      */
     public static boolean canReadRestrictedMessages(Context context, String packageName, int uid) {
-        if(!Flags.secureAccessToRestrictedRcsMessages()
-                || TelephonyPermissions.isSystemOrPhone(uid)) {
+        if (TelephonyPermissions.isSystemOrPhone(uid)) {
             return true;
         }
         int op = ((AppOpsManager) context.getSystemService(Context.APP_OPS_SERVICE)).noteOpNoThrow(

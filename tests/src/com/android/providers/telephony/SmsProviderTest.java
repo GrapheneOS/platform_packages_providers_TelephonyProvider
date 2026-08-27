@@ -227,7 +227,6 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void testInsert_logsReadRestrictionStats() {
         // insert test contentValues
         final ContentValues values = new ContentValues();
@@ -245,7 +244,6 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void testUpdate_downgradeToUnrestricted_logsReadRestrictionStats() {
         // insert test contentValues
         final ContentValues values = new ContentValues();
@@ -450,7 +448,6 @@ public class SmsProviderTest extends TestCase {
 
     @Test
     @SmallTest
-    @EnableFlags(Flags.FLAG_SECURE_ACCESS_TO_RESTRICTED_RCS_MESSAGES)
     public void testQuery_triesToReadAllMessages_logsReadRestrictionStats() {
                 final ContentValues values = new ContentValues();
         values.put(Telephony.Sms.ADDRESS, "12345");
