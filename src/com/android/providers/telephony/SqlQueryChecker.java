@@ -16,8 +16,9 @@
 
 package com.android.providers.telephony;
 
-import android.util.Log;
 import android.provider.Telephony.ReadRestriction;
+import android.util.Log;
+
 import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -83,29 +84,43 @@ public class SqlQueryChecker {
     }
 
     /**
-     * Check the selection's bracketing, throwing an {@link IllegalArgumentException} if
-     * it is invalid. An invalid selection string could have unbalanced parentheses
-     * or attempt to break out of the intended boolean structure, potentially leading to
-     * SQL injection vulnerabilities.
+     * Check the selection's bracketing, throwing an {@link IllegalArgumentException} if it is
+     * invalid. An invalid selection string could have unbalanced parentheses or attempt to break
+     * out of the intended boolean structure, potentially leading to SQL injection vulnerabilities.
      */
     static void checkSelection(String selection) {
-        Log.v("MmsProvider", "inside checkSelection checking sel: " + selection);
+        if (Log.isLoggable("MmsProvider", Log.VERBOSE)) {
+            Log.v("MmsProvider", "inside checkSelection checking sel: " + selection);
+        }
         SQLiteTokenizer.tokenize(selection, SQLiteTokenizer.OPTION_CHECK_BRACKETS, null);
     }
 
-
-    private static void checkQueryForToken(String[] projection, String selection,
-            String sortOrder, String logTag, String methodName, Consumer<String> checker) {
-        Log.v(logTag, "inside " + methodName);
+    private static void checkQueryForToken(
+            String[] projection,
+            String selection,
+            String sortOrder,
+            String logTag,
+            String methodName,
+            Consumer<String> checker) {
+        boolean isVerbose = Log.isLoggable(logTag, Log.VERBOSE);
+        if (isVerbose) {
+            Log.v(logTag, "inside " + methodName);
+        }
         if (projection != null) {
             for (String proj : projection) {
-                Log.v(logTag, methodName + " checking proj: " + proj);
+                if (isVerbose) {
+                    Log.v(logTag, methodName + " checking proj: " + proj);
+                }
                 SQLiteTokenizer.tokenize(proj, SQLiteTokenizer.OPTION_NONE, checker);
             }
         }
-        Log.v(logTag, methodName + " checking sel: " + selection);
+        if (isVerbose) {
+            Log.v(logTag, methodName + " checking sel: " + selection);
+        }
         SQLiteTokenizer.tokenize(selection, SQLiteTokenizer.OPTION_NONE, checker);
-        Log.v(logTag, methodName + " checking sort: " + sortOrder);
+        if (isVerbose) {
+            Log.v(logTag, methodName + " checking sort: " + sortOrder);
+        }
         SQLiteTokenizer.tokenize(sortOrder, SQLiteTokenizer.OPTION_NONE, checker);
     }
 }
